@@ -156,6 +156,47 @@ class Database:
             ).fetchone()
         return None if row is None else _project_record(row)
 
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        entity_name: str | None = None,
+        default_framework: str | None = None,
+    ) -> ProjectRecord | None:
+        """Update supplied project fields and return the persisted project."""
+        updates = {
+            key: value
+            for key, value in (
+                ("name", name),
+                ("entity_name", entity_name),
+                ("default_framework", default_framework),
+            )
+            if value is not None
+        }
+        if not updates:
+            raise ValueError("At least one project field must be supplied.")
+        assignments = ", ".join(f"{column} = ?" for column in updates)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                f"UPDATE projects SET {assignments} WHERE id = ?",
+                (*updates.values(), project_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+            row = connection.execute(
+                "SELECT id, name, entity_name, default_framework, created_at "
+                "FROM projects WHERE id = ?",
+                (project_id,),
+            ).fetchone()
+        return None if row is None else _project_record(row)
+
+    def delete_project(self, project_id: str) -> bool:
+        """Delete a project and its runs and mapping overrides via SQLite cascades."""
+        with self._connection() as connection:
+            cursor = connection.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        return cursor.rowcount > 0
+
     def create_run(
         self,
         *,

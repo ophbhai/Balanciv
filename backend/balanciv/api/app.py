@@ -12,12 +12,12 @@ from typing import Annotated, Any
 from xml.etree import ElementTree
 from zipfile import BadZipFile
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from openpyxl.utils.exceptions import InvalidFileException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request as StarletteRequest
 from starlette.status import HTTP_400_BAD_REQUEST, HTTP_404_NOT_FOUND
@@ -51,6 +51,27 @@ class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     entity_name: str = Field(min_length=1, max_length=200)
     default_framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III
+
+
+class ProjectUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    entity_name: str | None = Field(default=None, min_length=1, max_length=200)
+    default_framework: AccountingFramework | None = None
+
+    @field_validator("name", "entity_name", "default_framework", mode="before")
+    @classmethod
+    def reject_null_updates(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Project fields cannot be set to null.")
+        return value
+
+    @model_validator(mode="after")
+    def require_update_field(self) -> ProjectUpdate:
+        if not self.model_fields_set:
+            raise ValueError("At least one project field must be supplied.")
+        return self
 
 
 class FrameworkUpdate(BaseModel):
@@ -371,6 +392,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "balanciv-api"}
 
+    @app.get("/api/taxonomy/canonical-codes")
+    def canonical_codes() -> dict[str, list[str]]:
+        """Return canonical codes accepted by the mapping override endpoint."""
+        return {"canonical_codes": sorted(_SUPPORTED_OVERRIDE_CODES)}
+
     @app.post("/api/projects", status_code=201)
     def create_project(payload: ProjectCreate, request: Request) -> dict[str, Any]:
         database: Database = request.app.state.database
@@ -393,6 +419,32 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         if project is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Project {project_id!r} was not found.")
         return _project_json(project)
+
+    @app.patch("/api/projects/{project_id}")
+    def update_project(
+        project_id: str, payload: ProjectUpdate, request: Request
+    ) -> dict[str, Any]:
+        database: Database = request.app.state.database
+        values = payload.model_dump(exclude_unset=True)
+        if "default_framework" in values:
+            framework = values["default_framework"]
+            if isinstance(framework, AccountingFramework):
+                values["default_framework"] = framework.value
+        project = database.update_project(project_id, **values)
+        if project is None:
+            raise HTTPException(
+                HTTP_404_NOT_FOUND, detail=f"Project {project_id!r} was not found."
+            )
+        return _project_json(project)
+
+    @app.delete("/api/projects/{project_id}", status_code=204)
+    def delete_project(project_id: str, request: Request) -> Response:
+        database: Database = request.app.state.database
+        if not database.delete_project(project_id):
+            raise HTTPException(
+                HTTP_404_NOT_FOUND, detail=f"Project {project_id!r} was not found."
+            )
+        return Response(status_code=204)
 
     @app.post("/api/projects/{project_id}/runs", status_code=201)
     async def upload_run(

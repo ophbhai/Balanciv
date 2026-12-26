@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,12 @@ def test_health_and_project_create_list_and_detail(tmp_path: Path) -> None:
         assert health.status_code == 200
         assert health.json() == {"status": "ok", "service": "balanciv-api"}
 
+        taxonomy = client.get("/api/taxonomy/canonical-codes")
+        assert taxonomy.status_code == 200
+        canonical_codes = taxonomy.json()["canonical_codes"]
+        assert "OTHER_OPERATING_EXPENSES" in canonical_codes
+        assert canonical_codes == sorted(set(canonical_codes))
+
         project = _create_project(client)
         project_id = str(project["id"])
         assert client.get("/api/projects").json()["projects"] == [project]
@@ -75,6 +82,77 @@ def test_health_and_project_create_list_and_detail(tmp_path: Path) -> None:
         missing = client.get("/api/projects/missing-project")
         assert missing.status_code == 404
         assert missing.json()["error"]["code"] == "http_error"
+
+
+def test_project_patch_updates_supplied_fields_and_rejects_invalid_payloads(
+    tmp_path: Path,
+) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        project_id = str(project["id"])
+
+        response = client.patch(
+            f"/api/projects/{project_id}",
+            json={
+                "name": "  FY26 close  ",
+                "entity_name": "  Synthetic Holdings  ",
+                "default_framework": "IFRS",
+            },
+        )
+        assert response.status_code == 200, response.text
+        updated = response.json()
+        assert updated == {
+            **project,
+            "name": "FY26 close",
+            "entity_name": "Synthetic Holdings",
+            "default_framework": "IFRS",
+        }
+        partial = client.patch(f"/api/projects/{project_id}", json={"name": "Close 2"})
+        assert partial.status_code == 200, partial.text
+        assert partial.json()["name"] == "Close 2"
+        assert partial.json()["entity_name"] == "Synthetic Holdings"
+        assert partial.json()["default_framework"] == "IFRS"
+        assert client.get(f"/api/projects/{project_id}").json() == partial.json()
+
+        for invalid_payload in (
+            {},
+            {"name": "   "},
+            {"default_framework": "GAAP"},
+            {"entity_name": None},
+            {"display_name": "Unknown field"},
+        ):
+            invalid = client.patch(f"/api/projects/{project_id}", json=invalid_payload)
+            assert invalid.status_code == 422, (invalid_payload, invalid.text)
+
+        missing = client.patch("/api/projects/missing-project", json={"name": "Missing"})
+        assert missing.status_code == 404
+
+
+def test_project_delete_cascades_runs_and_mapping_overrides(tmp_path: Path) -> None:
+    database_path = tmp_path / "balanciv-test.sqlite3"
+    with TestClient(create_app(database_path)) as client:
+        project = _create_project(client)
+        project_id = str(project["id"])
+        payload = _upload_fixture(client, project_id, "indian_sme_tb_valid.csv")
+        run_id = str(payload["run"]["id"])
+        mapping = client.patch(
+            f"/api/runs/{run_id}/mappings",
+            json={"overrides": {"Repairs and Maintenance": "OTHER_OPERATING_EXPENSES"}},
+        )
+        assert mapping.status_code == 200, mapping.text
+        assert any(item["status"] == "OVERRIDDEN" for item in mapping.json()["mappings"])
+
+        deleted = client.delete(f"/api/projects/{project_id}")
+        assert deleted.status_code == 204
+        assert deleted.content == b""
+        assert client.get(f"/api/projects/{project_id}").status_code == 404
+        assert client.get(f"/api/runs/{run_id}").status_code == 404
+        with sqlite3.connect(database_path) as connection:
+            assert connection.execute("SELECT COUNT(*) FROM runs").fetchone() == (0,)
+            assert connection.execute("SELECT COUNT(*) FROM mapping_overrides").fetchone() == (0,)
+
+        missing = client.delete(f"/api/projects/{project_id}")
+        assert missing.status_code == 404
 
 
 def test_valid_csv_upload_returns_exact_amounts_checks_and_fifteen_ratios_per_period(
