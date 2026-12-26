@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<TrialBalance>
+  <LedgerEntries>
+    <LedgerEntry>
+      <Code>1001</Code>
+      <Name>Cash and Cash Equivalents</Name>
+      <Type>Asset</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>1500000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>2450000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>1101</Code>
+      <Name>Trade Receivables</Name>
+      <Type>Asset</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>2200000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>2600000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>1201</Code>
+      <Name>Inventories</Name>
+      <Type>Asset</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>1800000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>2000000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>1501</Code>
+      <Name>Property, Plant and Equipment</Name>
+      <Type>Asset</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>4500000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>4800000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>2001</Code>
+      <Name>Trade Payables</Name>
+      <Type>Liability</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>0</Debit_FY25>
+      <Credit_FY25>1400000</Credit_FY25>
+      <Debit_FY26>0</Debit_FY26>
+      <Credit_FY26>1650000</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>2101</Code>
+      <Name>Borrowings - Term Loan</Name>
+      <Type>Liability</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>0</Debit_FY25>
+      <Credit_FY25>2600000</Credit_FY25>
+      <Debit_FY26>0</Debit_FY26>
+      <Credit_FY26>2200000</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>3001</Code>
+      <Name>Share Capital</Name>
+      <Type>Equity</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>0</Debit_FY25>
+      <Credit_FY25>3000000</Credit_FY25>
+      <Debit_FY26>0</Debit_FY26>
+      <Credit_FY26>3000000</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>3101</Code>
+      <Name>Retained Earnings</Name>
+      <Type>Equity</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>0</Debit_FY25>
+      <Credit_FY25>1500000</Credit_FY25>
+      <Debit_FY26>0</Debit_FY26>
+      <Credit_FY26>3000000</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>4001</Code>
+      <Name>Revenue from Operations</Name>
+      <Type>Revenue</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>0</Debit_FY25>
+      <Credit_FY25>11500000</Credit_FY25>
+      <Debit_FY26>0</Debit_FY26>
+      <Credit_FY26>13500000</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5001</Code>
+      <Name>Cost of Goods Sold</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>6000000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>7000000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5101</Code>
+      <Name>Employee Benefits Expense</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>1800000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>2000000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5201</Code>
+      <Name>Depreciation and Amortization</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>450000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>500000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5301</Code>
+      <Name>Interest Expense</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>250000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>220000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5401</Code>
+      <Name>Income Tax Expense</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>375000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>500000</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5501</Code>
+      <Name>Other Operating Expenses</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>1125000</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>1277500</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+    <LedgerEntry>
+      <Code>5601</Code>
+      <Name>Repairs and Maintenance</Name>
+      <Type>Expense</Type>
+      <Currency>INR</Currency>
+      <Debit_FY25>0</Debit_FY25>
+      <Credit_FY25>0</Credit_FY25>
+      <Debit_FY26>2500</Debit_FY26>
+      <Credit_FY26>0</Credit_FY26>
+    </LedgerEntry>
+  </LedgerEntries>
+</TrialBalance>
