@@ -18,6 +18,7 @@ import {
 } from "./api";
 import type { Framework, Project, RunSnapshot } from "./api";
 import { GlassSelect } from "./GlassSelect";
+import { ProjectActionsMenu } from "./ProjectActionsMenu";
 import {
   AuditDrawer,
   ChecksView,
@@ -310,6 +311,7 @@ export default function App() {
   const [showProjectDialog, setShowProjectDialog] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [deletingProject, setDeletingProject] = useState<Project | null>(null);
+  const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [isSavingProject, setIsSavingProject] = useState(false);
   const [isDeletingProject, setIsDeletingProject] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -582,19 +584,30 @@ export default function App() {
         <div className="sidebar-section-heading"><span>Projects</span><motion.button aria-label="Create project" className="icon-button add-project-button" onClick={() => setShowProjectDialog(true)} type="button" whileTap={{ scale: 0.92 }}>+</motion.button></div>
         <motion.button className="sidebar-create-button" onClick={() => setShowProjectDialog(true)} type="button" whileTap={{ scale: 0.97 }}><span className="create-plus">+</span> New project</motion.button>
         <div className="project-list" aria-label="Projects">
-          {isBooting ? <div className="sidebar-loading"><span className="button-spinner" /> Loading projects</div> : projects.length === 0 ? <p className="sidebar-empty">Your projects will appear here.</p> : projects.map((project) => (
-            <div className={selectedProject?.id === project.id ? "project-nav-shell selected" : "project-nav-shell"} key={project.id}>
-              <motion.button className="project-nav-item" onClick={() => { void selectProject(project); }} type="button" whileTap={{ scale: 0.985 }}>
-                <span className="project-avatar">{project.name.slice(0, 1).toLocaleUpperCase()}</span>
-                <span className="project-nav-copy"><strong>{project.name}</strong><small>{project.entity_name}</small></span>
-                {selectedProject?.id === project.id && <span className="selected-indicator" />}
-              </motion.button>
-              <div className="project-nav-actions">
-                <motion.button aria-label={`Edit ${project.name}`} className="project-action" onClick={() => setEditingProject(project)} title="Edit project" type="button" whileTap={{ scale: 0.9 }}><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3 11.8-.7 2.1 2.1-.7 8-8a1.5 1.5 0 0 0-2.1-2.1l-8 8Z" /><path d="m9.3 4.2 2.5 2.5" /></svg></motion.button>
-                <motion.button aria-label={`Delete ${project.name}`} className="project-action destructive" onClick={() => setDeletingProject(project)} title="Delete project" type="button" whileTap={{ scale: 0.9 }}><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V2.8h4v1.7m2.2 0-.6 8.5H4.4l-.6-8.5M6.3 7v3.8m3.4-3.8v3.8" /></svg></motion.button>
+          {isBooting ? <div className="sidebar-loading"><span className="button-spinner" /> Loading projects</div> : projects.length === 0 ? <p className="sidebar-empty">Your projects will appear here.</p> : projects.map((project) => {
+            const isSelected = selectedProject?.id === project.id;
+            const isMenuOpen = openMenuProjectId === project.id;
+            return (
+              <div
+                className={`project-nav-shell${isSelected ? " selected" : ""}${isMenuOpen ? " menu-open" : ""}`}
+                key={project.id}
+              >
+                <motion.button className="project-nav-item" onClick={() => { setOpenMenuProjectId(null); void selectProject(project); }} type="button" whileTap={{ scale: 0.985 }}>
+                  <span className="project-avatar">{project.name.slice(0, 1).toLocaleUpperCase()}</span>
+                  <span className="project-nav-copy"><strong>{project.name}</strong><small>{project.entity_name}</small></span>
+                  {isSelected && <span className="selected-indicator" />}
+                </motion.button>
+                <ProjectActionsMenu
+                  isOpen={isMenuOpen}
+                  onClose={() => setOpenMenuProjectId((current) => (current === project.id ? null : current))}
+                  onDelete={() => setDeletingProject(project)}
+                  onEdit={() => setEditingProject(project)}
+                  onToggle={() => setOpenMenuProjectId((current) => (current === project.id ? null : project.id))}
+                  projectName={project.name}
+                />
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {selectedProject && <div className="sidebar-runs">
           <div className="sidebar-section-heading runs-heading"><span>Recent runs</span><span className="run-count">{projectRuns.length}</span></div>
