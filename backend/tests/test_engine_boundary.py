@@ -175,9 +175,7 @@ def test_checker_flags_absolute_forbidden_import() -> None:
 
 
 def test_checker_flags_from_import() -> None:
-    violations = find_import_violations(
-        "from fastapi import APIRouter\n", "balanciv.engine.money"
-    )
+    violations = find_import_violations("from fastapi import APIRouter\n", "balanciv.engine.money")
     assert len(violations) == 1
     assert "fastapi" in violations[0]
 

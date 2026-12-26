@@ -7,9 +7,10 @@ name = "balanciv"
 version = "0.1.0"
 description = "Balanciv — AI-native, auditable financial intelligence workspace"
 requires-python = ">=3.12"
-# Runtime dependencies are added per phase (e.g. pydantic, fastapi, pandas,
-# openpyxl, python-pptx, anthropic). Phase 1 foundation stays dependency-free.
-dependencies = []
+# Runtime dependencies are added per phase. Module 1: openpyxl for .xlsx fixtures.
+dependencies = [
+    "openpyxl>=3.1",
+]
 
 [project.optional-dependencies]
 dev = [
