@@ -66,6 +66,7 @@ def test_ingest_valid_xlsx():
     rows, exceptions = ingest_file(path)
     assert len(exceptions) == 0, f"Expected 0 exceptions, got {len(exceptions)}"
     assert len(rows) > 0, "Expected at least one LedgerRow"
+    assert rows[0].source_ref.row == 2
     totals = _row_totals(rows)
     assert "FY2024-25" in totals
     assert "FY2025-26" in totals

@@ -30,9 +30,7 @@ def _read_xlsx_rows(path: Path) -> list[dict[str, str]]:
 
         # Read the header row (first row)
         header_cells = [cell.value for cell in ws[1]]
-        normalized_headers = [
-            str(h).strip().lower() if h is not None else "" for h in header_cells
-        ]
+        normalized_headers = [str(h).strip().lower() if h is not None else "" for h in header_cells]
 
         # Read data rows
         for row in ws.iter_rows(min_row=2, values_only=True):
@@ -84,7 +82,7 @@ def ingest_xlsx(path: Path) -> tuple[list[LedgerRow], list]:
     result_rows: list[LedgerRow] = []
     all_exceptions: list = []
 
-    for idx, row in enumerate(rows_data, start=1):  # 1-indexed row numbers
+    for idx, row in enumerate(rows_data, start=2):  # header occupies Excel row 1
         # Get core fields (row keys are lowercased headers)
         data_classification = row.get("data_classification", "").strip()
         fiscal_year_raw = row.get("fiscal_year", "").strip()
