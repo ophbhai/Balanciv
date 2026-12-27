@@ -9,9 +9,8 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from balanciv.engine.ingest.common import build_ledger_row_from_texts
+from balanciv.engine.ingest.common import build_ledger_row_from_texts, parse_currency
 from balanciv.engine.model import LedgerRow, Scale, SourceRef
-from balanciv.engine.money import Currency
 
 
 def _read_csv_rows(path: Path) -> list[dict[str, str]]:
@@ -46,13 +45,9 @@ def ingest_csv(path: Path) -> tuple[list[LedgerRow], list]:
         fiscal_year_raw = row.get("fiscal_year", "").strip()
         account_code = row.get("account_code", "").strip()
         account_name = row.get("account_name", "").strip()
-        currency_str = row.get("currency", "INR").strip()
-
-        # Map currency string to enum
-        try:
-            currency = Currency[currency_str]
-        except KeyError:
-            currency = Currency.INR
+        currency_str = row.get("currency", "").strip()
+        source_ref = SourceRef(file_name=file_name, row=idx)
+        currency = parse_currency(currency_str, source_ref=source_ref)
 
         # Period is the fiscal_year value (e.g. "FY2024-25", "FY2025-26")
         period = fiscal_year_raw if fiscal_year_raw else data_classification
@@ -68,9 +63,6 @@ def ingest_csv(path: Path) -> tuple[list[LedgerRow], list]:
             # Fallback: check column presence (shouldn't happen for valid TB files)
             debit_text = ""
             credit_text = ""
-
-        # Build source ref: file_name + row number (1-indexed)
-        source_ref = SourceRef(file_name=file_name, row=idx)
 
         # Build the LedgerRow using the model primitive
         ledger_row = build_ledger_row_from_texts(

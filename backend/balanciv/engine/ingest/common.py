@@ -82,6 +82,26 @@ def detect_fiscal_year(columns: list[str]) -> dict[str, tuple[str, str, str, str
 # Row-building helpers that reuse model.py primitives
 # ---------------------------------------------------------------------------
 
+
+def parse_currency(raw: str | None, *, source_ref: SourceRef | None = None) -> Currency:
+    """Parse an explicit currency code, defaulting to ``INR`` only when blank/omitted.
+
+    Raises ``ValueError`` for any unrecognized non-empty currency code so
+    invalid currencies are never silently coerced to ``Currency.INR``.
+    """
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return Currency.INR
+    try:
+        return Currency[cleaned.upper()]
+    except KeyError as exc:
+        location = f" at {source_ref.location}" if source_ref is not None else ""
+        supported = ", ".join(member.name for member in Currency)
+        raise ValueError(
+            f"Unrecognized currency code {cleaned!r}{location}. Supported codes: {supported}."
+        ) from exc
+
+
 def build_ledger_row_from_texts(
     account_code: str,
     account_name: str,

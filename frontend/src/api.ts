@@ -281,3 +281,76 @@ export async function downloadRunWorkbook(runId: string): Promise<Blob> {
   if (!response.ok) throw await readFailure(response);
   return response.blob();
 }
+
+export type ExportTarget = "excel" | "powerbi";
+export type ExportFramework = "IND_AS" | "US_GAAP" | "IFRS";
+export type StatementKey = "pnl" | "balance_sheet" | "cash_flow";
+export type NumberFormatStyle = "INDIAN" | "INTERNATIONAL";
+export type PowerBITable =
+  | "fact_statements"
+  | "fact_ratios"
+  | "dim_accounts"
+  | "dim_periods"
+  | "fact_audit_trail";
+
+export interface IncludeSections {
+  pnl: boolean;
+  balance_sheet: boolean;
+  cash_flow: boolean;
+  ratios: boolean;
+  sanity_checks: boolean;
+  exceptions: boolean;
+  ledger_mapping: boolean;
+  audit_trail: boolean;
+}
+
+export interface ExcelOptions {
+  include_cover_sheet: boolean;
+  include_formulas: boolean;
+  number_format: NumberFormatStyle;
+  freeze_panes: boolean;
+}
+
+export interface PowerBIOptions {
+  tables: PowerBITable[];
+  include_dax_guide: boolean;
+  include_schema_json: boolean;
+}
+
+export interface ExportConfig {
+  target: ExportTarget;
+  framework: ExportFramework;
+  periods: string[];
+  include_sections: IncludeSections;
+  selected_line_items: Partial<Record<StatementKey, string[]>>;
+  selected_ratios: string[];
+  hide_zero_rows: boolean;
+  excel_options: ExcelOptions;
+  powerbi_options: PowerBIOptions;
+}
+
+export async function exportRunExcel(runId: string, config: ExportConfig): Promise<Blob> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/runs/${encodeURIComponent(runId)}/export/excel`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    },
+  );
+  if (!response.ok) throw await readFailure(response);
+  return response.blob();
+}
+
+export async function exportRunPowerBI(runId: string, config: ExportConfig): Promise<Blob> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/runs/${encodeURIComponent(runId)}/export/powerbi`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    },
+  );
+  if (!response.ok) throw await readFailure(response);
+  return response.blob();
+}

@@ -34,8 +34,8 @@ from __future__ import annotations
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from balanciv.engine.ingest.common import build_ledger_row_from_texts
-from balanciv.engine.model import Currency, LedgerRow, Scale, SourceRef
+from balanciv.engine.ingest.common import build_ledger_row_from_texts, parse_currency
+from balanciv.engine.model import LedgerRow, Scale, SourceRef
 
 # Fiscal-year suffixes we read from the XML, mapped to the period label.
 _FY_TAGS: tuple[tuple[str, str, str], ...] = (
@@ -80,12 +80,8 @@ def ingest_tally_xml(path: Path) -> tuple[list[LedgerRow], list]:
         name = _get_element_text(entry, "Name")
         currency_text = _get_element_text(entry, "Currency")
 
-        try:
-            currency = Currency[currency_text] if currency_text else Currency.INR
-        except KeyError:
-            currency = Currency.INR
-
         source_ref = SourceRef(file_name=file_name, row=row_idx)
+        currency = parse_currency(currency_text, source_ref=source_ref)
 
         for period, debit_tag, credit_tag in _FY_TAGS:
             debit_text = _get_element_text(entry, debit_tag)

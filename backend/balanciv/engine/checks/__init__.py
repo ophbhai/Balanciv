@@ -6,13 +6,28 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from balanciv.engine.mapping import map_account_to_line
-from balanciv.engine.model import CheckResult, LedgerRow, Statement
+from balanciv.engine.model import AccountingFramework, CheckResult, LedgerRow, Statement
 from balanciv.engine.money import Currency, Money, Scale
 
 
-def _failure_difference() -> Money:
+def _failure_difference(currency: Currency) -> Money:
     """CheckResult requires a nonzero difference for a failed nonnumeric check."""
-    return Money(Decimal("1"), Currency.INR, Scale.UNITS)
+    return Money(Decimal("1"), currency, Scale.UNITS)
+
+
+def _default_currency(
+    rows: Sequence[LedgerRow],
+    statements: Sequence[Statement | None] = (),
+) -> Currency:
+    for statement in statements:
+        if statement is not None:
+            return statement.currency
+    for row in rows:
+        if row.debit.value is not None:
+            return row.debit.value.currency
+        if row.credit.value is not None:
+            return row.credit.value.currency
+    return Currency.INR
 
 
 def _statement_value(statement: Statement | None, code: str) -> Money | None:
@@ -28,7 +43,7 @@ def _to_units(value: Money) -> Decimal:
     return value.to_units().amount
 
 
-def _tb_balance(rows: Sequence[LedgerRow]) -> CheckResult:
+def _tb_balance(rows: Sequence[LedgerRow], *, currency: Currency) -> CheckResult:
     totals: dict[str, tuple[Decimal, Decimal]] = {}
     missing: list[str] = []
     for row in rows:
@@ -48,31 +63,32 @@ def _tb_balance(rows: Sequence[LedgerRow]) -> CheckResult:
         (period, difference) for period, difference in differences.items() if difference != 0
     ]
     if failing:
-        period, difference = failing[0]
+        _period, difference = failing[0]
         detail = "; ".join(f"{name}: credits - debits = {amount}" for name, amount in failing)
         missing_detail = f"; missing cells: {', '.join(missing)}" if missing else ""
         return CheckResult(
             code="TB_BALANCE",
             passed=False,
             message=f"Trial balance is unbalanced ({detail}){missing_detail}",
-            difference=Money(difference, Currency.INR, Scale.UNITS),
+            difference=Money(difference, currency, Scale.UNITS),
         )
     if missing:
         return CheckResult(
             code="TB_BALANCE",
             passed=False,
             message=f"Trial balance cannot be confirmed; missing cells: {', '.join(missing)}",
-            difference=_failure_difference(),
+            difference=_failure_difference(currency),
         )
     return CheckResult(
         code="TB_BALANCE",
         passed=True,
         message="Trial balance debits equal credits for every period",
-        difference=Money(Decimal("0"), Currency.INR, Scale.UNITS),
+        difference=Money(Decimal("0"), currency, Scale.UNITS),
     )
 
 
-def _bs_tally(bs: Statement | None) -> CheckResult:
+def _bs_tally(bs: Statement | None, *, fallback_currency: Currency) -> CheckResult:
+    check_currency = bs.currency if bs is not None else fallback_currency
     assets = _statement_value(bs, "TOTAL_ASSETS")
     liabilities = _statement_value(bs, "TOTAL_LIABILITIES")
     equity = _statement_value(bs, "EQUITY_TOTAL")
@@ -81,14 +97,14 @@ def _bs_tally(bs: Statement | None) -> CheckResult:
             code="BS_TALLY",
             passed=False,
             message="Cannot confirm balance sheet tally; a required total is missing.",
-            difference=_failure_difference(),
+            difference=_failure_difference(check_currency),
         )
     if assets.currency is not liabilities.currency or assets.currency is not equity.currency:
         return CheckResult(
             code="BS_TALLY",
             passed=False,
             message="Cannot confirm balance sheet tally; total currencies differ.",
-            difference=_failure_difference(),
+            difference=_failure_difference(assets.currency),
         )
     difference = _to_units(assets) - _to_units(liabilities) - _to_units(equity)
     return CheckResult(
@@ -105,7 +121,8 @@ def _bs_tally(bs: Statement | None) -> CheckResult:
     )
 
 
-def _cf_tieout(cf: Statement | None) -> CheckResult:
+def _cf_tieout(cf: Statement | None, *, fallback_currency: Currency) -> CheckResult:
+    check_currency = cf.currency if cf is not None else fallback_currency
     cfo = _statement_value(cf, "CASH_FROM_OPERATIONS")
     cfi = _statement_value(cf, "CASH_USED_INVESTING")
     cff = _statement_value(cf, "CASH_FROM_FINANCING")
@@ -119,7 +136,7 @@ def _cf_tieout(cf: Statement | None) -> CheckResult:
             message=(
                 "Cannot confirm cash flow tie-out; a required cash flow or cash balance is missing."
             ),
-            difference=_failure_difference(),
+            difference=_failure_difference(check_currency),
         )
     assert cfo is not None and cfi is not None and cff is not None
     assert net is not None and opening_cash is not None and closing_cash is not None
@@ -130,7 +147,7 @@ def _cf_tieout(cf: Statement | None) -> CheckResult:
             code="CF_TIEOUT",
             passed=False,
             message="Cannot confirm cash flow tie-out; cash flow currencies differ.",
-            difference=_failure_difference(),
+            difference=_failure_difference(currency),
         )
     component_total = _to_units(cfo) + _to_units(cfi) + _to_units(cff)
     cash_delta = _to_units(closing_cash) - _to_units(opening_cash)
@@ -157,7 +174,12 @@ def _cf_tieout(cf: Statement | None) -> CheckResult:
     )
 
 
-def _zero_plug(rows: Sequence[LedgerRow], statements: Sequence[Statement | None]) -> CheckResult:
+def _zero_plug(
+    rows: Sequence[LedgerRow],
+    statements: Sequence[Statement | None],
+    *,
+    currency: Currency,
+) -> CheckResult:
     row_plugs = [
         f"{row.account_code} {row.account_name}"
         for row in rows
@@ -179,13 +201,13 @@ def _zero_plug(rows: Sequence[LedgerRow], statements: Sequence[Statement | None]
             if not found
             else f"Explicit balancing plug entries found: {', '.join(found)}"
         ),
-        difference=Money(Decimal("0"), Currency.INR, Scale.UNITS)
+        difference=Money(Decimal("0"), currency, Scale.UNITS)
         if not found
-        else _failure_difference(),
+        else _failure_difference(currency),
     )
 
 
-def _missing_values(rows: Sequence[LedgerRow]) -> CheckResult:
+def _missing_values(rows: Sequence[LedgerRow], *, currency: Currency) -> CheckResult:
     missing: list[str] = []
     for row in rows:
         if row.debit.value is None:
@@ -200,20 +222,25 @@ def _missing_values(rows: Sequence[LedgerRow]) -> CheckResult:
             if not missing
             else f"Missing ledger values: {'; '.join(missing)}"
         ),
-        difference=Money(Decimal("0"), Currency.INR, Scale.UNITS)
+        difference=Money(Decimal("0"), currency, Scale.UNITS)
         if not missing
-        else _failure_difference(),
+        else _failure_difference(currency),
     )
 
 
-def _sign_check(rows: Sequence[LedgerRow]) -> CheckResult:
+def _sign_check(
+    rows: Sequence[LedgerRow],
+    *,
+    currency: Currency,
+    framework: AccountingFramework,
+) -> CheckResult:
     issues: list[str] = []
     for row in rows:
         for side_name, side in (("debit", row.debit.value), ("credit", row.credit.value)):
             if side is not None and side.amount < 0:
                 issues.append(f"negative {side_name} for {row.account_code} {row.account_name}")
         canonical, _confidence, normal_balance = map_account_to_line(
-            row.account_name, row.account_code
+            row.account_name, row.account_code, framework=framework
         )
         if canonical not in {"CASH_AND_CASH_EQUIVALENTS", "REVENUE"} or normal_balance is None:
             continue
@@ -230,9 +257,9 @@ def _sign_check(rows: Sequence[LedgerRow]) -> CheckResult:
         code="SIGN_CHECK",
         passed=not issues,
         message="Account signs are consistent" if not issues else "; ".join(issues),
-        difference=Money(Decimal("0"), Currency.INR, Scale.UNITS)
+        difference=Money(Decimal("0"), currency, Scale.UNITS)
         if not issues
-        else _failure_difference(),
+        else _failure_difference(currency),
     )
 
 
@@ -242,16 +269,18 @@ def run_checks(
     pnl: Statement | None = None,
     bs: Statement | None = None,
     cf: Statement | None = None,
+    framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III,
 ) -> list[CheckResult]:
     """Run TB, statement tie-out, plug, missing-value and sign checks."""
     statements = (pnl, bs, cf)
+    currency = _default_currency(ledger_rows, statements)
     return [
-        _tb_balance(ledger_rows),
-        _bs_tally(bs),
-        _cf_tieout(cf),
-        _zero_plug(ledger_rows, statements),
-        _missing_values(ledger_rows),
-        _sign_check(ledger_rows),
+        _tb_balance(ledger_rows, currency=currency),
+        _bs_tally(bs, fallback_currency=currency),
+        _cf_tieout(cf, fallback_currency=currency),
+        _zero_plug(ledger_rows, statements, currency=currency),
+        _missing_values(ledger_rows, currency=currency),
+        _sign_check(ledger_rows, currency=currency, framework=framework),
     ]
 
 

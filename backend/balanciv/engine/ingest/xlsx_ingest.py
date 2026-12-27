@@ -10,22 +10,24 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from balanciv.engine.ingest.common import build_ledger_row_from_texts
+from balanciv.engine.ingest.common import build_ledger_row_from_texts, parse_currency
 from balanciv.engine.model import LedgerRow, Scale, SourceRef
-from balanciv.engine.money import Currency
 
 
-def _read_xlsx_rows(path: Path) -> list[dict[str, str]]:
-    """Read an XLSX trial balance using openpyxl data_only mode.
+def _read_xlsx_rows(path: Path) -> tuple[str | None, list[dict[str, str]]]:
+    """Read sheet title and rows from an XLSX trial balance in a single workbook load.
 
-    Returns a list of dicts keyed by the normalized column header names
-    (lowercased, whitespace-stripped).
+    Returns ``(sheet_name, rows)`` where each row dict is keyed by the normalized
+    column header names (lowercased, whitespace-stripped). Boolean cell values are
+    preserved as literal ``"TRUE"`` / ``"FALSE"`` text (never coerced to ``"1"`` or
+    blank) so numeric fields surface an explicit ``INVALID_VALUE`` exception.
     """
     wb = load_workbook(filename=str(path), data_only=True)
     try:
         ws = wb.active
         if ws is None:
-            return []
+            return None, []
+        sheet_name = ws.title if wb.sheetnames else None
         rows: list[dict[str, str]] = []
 
         # Read the header row (first row)
@@ -42,12 +44,12 @@ def _read_xlsx_rows(path: Path) -> list[dict[str, str]]:
                 if value is None:
                     row_dict[h] = ""
                 elif isinstance(value, bool):
-                    row_dict[h] = "1" if value else ""
+                    row_dict[h] = "TRUE" if value else "FALSE"
                 else:
                     row_dict[h] = str(value).strip()
             rows.append(row_dict)
 
-        return rows
+        return sheet_name, rows
     finally:
         wb.close()
 
@@ -62,22 +64,13 @@ def ingest_xlsx(path: Path) -> tuple[list[LedgerRow], list]:
 
     Rules enforced:
     - Blank cells become ``None`` with a ``MISSING_VALUE`` exception.
-    - Unparseable cells become ``None`` with an ``INVALID_VALUE`` exception.
+    - Unparseable cells (including booleans) become ``None`` with an ``INVALID_VALUE`` exception.
+    - Unrecognized non-empty currency codes raise ``ValueError`` (never defaulted to ``INR``).
     - No ``float`` ever touches an amount; ``Decimal`` is used directly from text.
     - Each row's ``period`` is set from the ``fiscal_year`` column value.
     """
-    rows_data = _read_xlsx_rows(path)
+    sheet_name, rows_data = _read_xlsx_rows(path)
     file_name = path.name
-    sheet_name: str | None = None
-
-    # Determine sheet name from the active sheet
-    wb = load_workbook(filename=str(path), data_only=True)
-    try:
-        ws = wb.active
-        if wb.sheetnames and ws is not None:
-            sheet_name = ws.title
-    finally:
-        wb.close()
 
     result_rows: list[LedgerRow] = []
     all_exceptions: list = []
@@ -88,13 +81,15 @@ def ingest_xlsx(path: Path) -> tuple[list[LedgerRow], list]:
         fiscal_year_raw = row.get("fiscal_year", "").strip()
         account_code = row.get("account_code", "").strip()
         account_name = row.get("account_name", "").strip()
-        currency_str = row.get("currency", "INR").strip()
+        currency_str = row.get("currency", "").strip()
 
-        # Map currency string to enum
-        try:
-            currency = Currency[currency_str]
-        except KeyError:
-            currency = Currency.INR
+        # Build source ref: file_name + sheet + row number (1-indexed)
+        source_ref = SourceRef(
+            file_name=file_name,
+            sheet=sheet_name,
+            row=idx,
+        )
+        currency = parse_currency(currency_str, source_ref=source_ref)
 
         # Period is the fiscal_year value
         period = fiscal_year_raw if fiscal_year_raw else data_classification
@@ -105,13 +100,6 @@ def ingest_xlsx(path: Path) -> tuple[list[LedgerRow], list]:
         credit_col = "credit_fy" + year_suffix
         debit_text = row.get(debit_col, "").strip() if debit_col in row else ""
         credit_text = row.get(credit_col, "").strip() if credit_col in row else ""
-
-        # Build source ref: file_name + sheet + row number (1-indexed)
-        source_ref = SourceRef(
-            file_name=file_name,
-            sheet=sheet_name,
-            row=idx,
-        )
 
         # Build the LedgerRow using the model primitive
         ledger_row = build_ledger_row_from_texts(

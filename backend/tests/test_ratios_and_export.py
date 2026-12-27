@@ -212,6 +212,27 @@ def test_xlsx_export_has_expected_sheets_live_formulas_and_audit_provenance(
     assert "'Balance Sheet'!$C$" in second_period_roa_formula
     assert "'Balance Sheet'!$D$" in second_period_roa_formula
 
+    # Regression check: no StatementLine repr leaks into any average-balance formula.
+    for ws in workbook.worksheets:
+        for sheet_row in ws.iter_rows():
+            for cell in sheet_row:
+                if isinstance(cell.value, str) and cell.value.startswith("="):
+                    assert "StatementLine(" not in cell.value, (
+                        f"Broken formula reference in {ws.title}!{cell.coordinate}: {cell.value}"
+                    )
+    for avg_code in (
+        "ROA",
+        "ROE",
+        "INVENTORY_TURNOVER",
+        "RECEIVABLES_TURNOVER",
+        "ASSET_TURNOVER",
+    ):
+        avg_row = _row_for_code(ratios_sheet, avg_code)
+        formula = str(ratios_sheet.cell(avg_row, 11).value)
+        assert "StatementLine(" not in formula
+        assert "'Balance Sheet'!$C$" in formula
+        assert "'Balance Sheet'!$D$" in formula
+
     summary = workbook["Summary & Checks"]
     summary_text = [cell.value for row in summary.iter_rows() for cell in row if cell.value]
     assert "TB_BALANCE" in summary_text

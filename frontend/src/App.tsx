@@ -5,7 +5,6 @@ import {
   ApiError,
   FRAMEWORKS,
   createProject,
-  downloadRunWorkbook,
   getCanonicalCodes,
   getProject,
   getRun,
@@ -16,7 +15,9 @@ import {
   updateProject,
   uploadRun,
 } from "./api";
-import type { Framework, Project, RunSnapshot } from "./api";
+import type { ExportTarget, Framework, Project, RunSnapshot } from "./api";
+import { ExportStudioModal } from "./ExportStudioModal";
+import type { ExportCompletionSummary } from "./ExportStudioModal";
 import { GlassSelect } from "./GlassSelect";
 import { ProjectActionsMenu } from "./ProjectActionsMenu";
 import {
@@ -307,7 +308,8 @@ export default function App() {
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isRecomputing, setIsRecomputing] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
+  const [exportStudioTarget, setExportStudioTarget] = useState<ExportTarget | null>(null);
+  const [exportCompletion, setExportCompletion] = useState<ExportCompletionSummary | null>(null);
   const [showProjectDialog, setShowProjectDialog] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [deletingProject, setDeletingProject] = useState<Project | null>(null);
@@ -322,6 +324,12 @@ export default function App() {
     const timeout = window.setTimeout(() => setUploadCompletion(null), 9000);
     return () => window.clearTimeout(timeout);
   }, [uploadCompletion]);
+
+  useEffect(() => {
+    if (!exportCompletion) return undefined;
+    const timeout = window.setTimeout(() => setExportCompletion(null), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [exportCompletion]);
 
   useEffect(() => {
     let alive = true;
@@ -551,26 +559,6 @@ export default function App() {
     }
   }
 
-  async function handleDownload() {
-    if (!activeRun) return;
-    setIsDownloading(true);
-    setError("");
-    try {
-      const workbook = await downloadRunWorkbook(activeRun.run.id);
-      const objectUrl = URL.createObjectURL(workbook);
-      const link = document.createElement("a");
-      const stem = activeRun.run.source_filename.replace(/\.[^.]+$/, "");
-      link.href = objectUrl;
-      link.download = `${stem}-report.xlsx`;
-      link.click();
-      URL.revokeObjectURL(objectUrl);
-    } catch (downloadError) {
-      setError(errorMessage(downloadError));
-    } finally {
-      setIsDownloading(false);
-    }
-  }
-
   const runSummary = activeRun ? selectedRunSummary(activeRun) : null;
   const projectRuns = selectedProject ? savedRuns[selectedProject.id] ?? [] : [];
 
@@ -650,7 +638,10 @@ export default function App() {
               <div className="run-header-controls">
                 {runSummary && <span className={runSummary.passed ? "status-pill pass overall-status" : "status-pill fail overall-status"}><span className="status-indicator" />{runSummary.passed ? "PASS" : "FAIL"}<span className="status-exception-count">{runSummary.exceptionCount} exceptions</span></span>}
                 <div className="framework-switcher"><span className="switcher-label">Framework</span><FrameworkSelect disabled={isRecomputing} onChange={(framework) => { void handleFrameworkChange(framework); }} value={activeRun.framework} /></div>
-                <motion.button className="glass-button export-button" disabled={isDownloading} onClick={() => { void handleDownload(); }} type="button" whileTap={{ scale: 0.97 }}>{isDownloading ? <><span className="button-spinner" /> Preparing</> : <><span aria-hidden="true">↓</span> Download Excel</>}</motion.button>
+                <div className="export-trigger-group">
+                  <motion.button className="glass-button export-button" onClick={() => setExportStudioTarget("excel")} type="button" whileTap={{ scale: 0.97 }}><span aria-hidden="true">↓</span> Export Excel</motion.button>
+                  <motion.button className="glass-button export-button" onClick={() => setExportStudioTarget("powerbi")} type="button" whileTap={{ scale: 0.97 }}><span aria-hidden="true">◈</span> Power BI Pack</motion.button>
+                </div>
               </div>
             </section>
 
@@ -672,6 +663,7 @@ export default function App() {
       <AnimatePresence>{showProjectDialog && <ProjectDialog busy={isCreatingProject} onClose={() => setShowProjectDialog(false)} onCreate={(input) => { void handleCreateProject(input); }} />}</AnimatePresence>
       <AnimatePresence>{editingProject && <EditProjectDialog busy={isSavingProject} onClose={() => setEditingProject(null)} onSave={(input) => { void handleEditProject(input); }} project={editingProject} />}</AnimatePresence>
       <AnimatePresence>{deletingProject && <DeleteProjectDialog busy={isDeletingProject} onClose={() => setDeletingProject(null)} onConfirm={() => { void handleDeleteProject(); }} project={deletingProject} />}</AnimatePresence>
+      <AnimatePresence>{exportStudioTarget && activeRun && selectedProject && <ExportStudioModal initialTarget={exportStudioTarget} onClose={() => setExportStudioTarget(null)} onComplete={(summary) => setExportCompletion(summary)} project={selectedProject} run={activeRun} />}</AnimatePresence>
       <AnimatePresence>{uploadProgress && <motion.div className="processing-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
         <motion.section aria-live="polite" className="processing-panel glass-panel" initial={{ opacity: 0, scale: 0.94, y: 14 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97, y: 8 }} transition={{ type: "spring", stiffness: 340, damping: 29 }}>
           <div className="processing-ring"><motion.span animate={{ rotate: 360 }} transition={{ duration: 2.4, repeat: Infinity, ease: "linear" }} /></div>
@@ -685,6 +677,10 @@ export default function App() {
       <AnimatePresence>{uploadCompletion && <motion.section aria-live="polite" className="completion-toast glass-panel" initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.97 }} transition={{ type: "spring", stiffness: 380, damping: 30 }}>
         <motion.button aria-label="Dismiss upload summary" className="icon-button completion-close" onClick={() => setUploadCompletion(null)} type="button" whileTap={{ scale: 0.92 }}>×</motion.button>
         <div className="completion-mark">✓</div><div className="completion-content"><p className="eyebrow">Processing complete</p><h2>{uploadCompletion.files.length} file{uploadCompletion.files.length === 1 ? "" : "s"} added</h2><p className="completion-files">{uploadCompletion.files.join(" · ")}</p><div className="completion-meta"><span>{uploadCompletion.periods.length > 0 ? uploadCompletion.periods.join(" · ") : "Periods unavailable"}</span><strong className={uploadCompletion.passed ? "completion-pass" : "completion-exception"}>{uploadCompletion.passed ? "PASS" : uploadCompletion.exceptionCount > 0 ? `${uploadCompletion.exceptionCount} exceptions` : "Checks need review"}</strong></div></div>
+      </motion.section>}</AnimatePresence>
+      <AnimatePresence>{exportCompletion && <motion.section aria-live="polite" className="completion-toast glass-panel" initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.97 }} transition={{ type: "spring", stiffness: 380, damping: 30 }}>
+        <motion.button aria-label="Dismiss export summary" className="icon-button completion-close" onClick={() => setExportCompletion(null)} type="button" whileTap={{ scale: 0.92 }}>×</motion.button>
+        <div className="completion-mark">✓</div><div className="completion-content"><p className="eyebrow">{exportCompletion.target === "excel" ? "Excel workbook ready" : "Power BI pack ready"}</p><h2>{exportCompletion.filename}</h2><p className="completion-files">{exportCompletion.detail}</p><div className="completion-meta"><span>{exportCompletion.periods.join(" · ")}</span><strong>{exportCompletion.frameworkLabel}</strong></div></div>
       </motion.section>}</AnimatePresence>
     </div>
   );

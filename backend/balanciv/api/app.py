@@ -43,6 +43,12 @@ from balanciv.engine.model import (
 )
 from balanciv.engine.ratios import RatioResult, compute_ratios
 from balanciv.engine.statements import build_statements
+from balanciv.exports import (
+    ExportConfig,
+    ExportContext,
+    build_custom_excel_bytes,
+    build_powerbi_zip_bytes,
+)
 
 
 class ProjectCreate(BaseModel):
@@ -191,6 +197,7 @@ def _process_run(
 
     statements: list[Statement] = []
     checks: list[CheckResult] = []
+    seen_ledger_checks: set[str] = set()
     exceptions: list[AuditException] = list(ingestion_exceptions)
     prior_balance_sheet: Statement | None = None
     ratios: list[RatioResult] = []
@@ -199,7 +206,19 @@ def _process_run(
             rows, framework=framework, period=period
         )
         statements.extend((pnl, balance_sheet, cash_flow))
-        checks = list(period_checks)
+        for check in period_checks:
+            if check.code in {"BS_TALLY", "CF_TIEOUT"}:
+                annotated = (
+                    replace(check, message=f"[{period}] {check.message}")
+                    if len(periods) > 1 and not check.message.startswith(f"[{period}] ")
+                    else check
+                )
+                checks.append(annotated)
+            elif check.code not in seen_ledger_checks:
+                seen_ledger_checks.add(check.code)
+                checks.append(check)
+            elif not check.passed and check not in checks:
+                checks.append(check)
         for exception in period_exceptions:
             if exception not in exceptions:
                 exceptions.append(exception)
@@ -626,6 +645,98 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                     "attachment; filename=\""
                     f"{Path(record['source_filename']).stem}-report.xlsx\""
                 )
+            },
+        )
+
+    def _build_export_context(
+        database: Database,
+        record: RunRecord,
+        framework: AccountingFramework,
+    ) -> ExportContext:
+        overrides = database.get_mapping_overrides(record["id"])
+        project = database.get_project(record["project_id"])
+        result = _process_run(
+            record["raw_input_bytes"],
+            source_filename=record["source_filename"],
+            framework=framework,
+            overrides=overrides,
+        )
+        return ExportContext(
+            project_name=project["name"] if project is not None else "Balanciv Project",
+            entity_name=project["entity_name"] if project is not None else "Entity",
+            source_filename=record["source_filename"],
+            framework=framework,
+            ledger_rows=result.ledger_rows,
+            statements=result.statements,
+            checks=result.checks,
+            ratios=result.ratios,
+            audit_exceptions=result.audit_exceptions,
+            mappings=result.mappings,
+        )
+
+    @app.post("/api/runs/{run_id}/export/excel")
+    def export_run_excel_custom(
+        run_id: str, config: ExportConfig, request: Request
+    ) -> StreamingResponse:
+        database: Database = request.app.state.database
+        record = database.get_run(run_id)
+        if record is None:
+            raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
+        framework = config.resolved_framework()
+        try:
+            context = _build_export_context(database, record, framework)
+            workbook_bytes = build_custom_excel_bytes(context, config)
+        except (
+            ValueError,
+            OSError,
+            KeyError,
+            BadZipFile,
+            InvalidFileException,
+            ElementTree.ParseError,
+        ) as exc:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail=f"Could not export custom Excel workbook: {exc}",
+            ) from exc
+        stem = Path(record["source_filename"]).stem
+        return StreamingResponse(
+            BytesIO(workbook_bytes),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="{stem}-custom.xlsx"'
+            },
+        )
+
+    @app.post("/api/runs/{run_id}/export/powerbi")
+    def export_run_powerbi_pack(
+        run_id: str, config: ExportConfig, request: Request
+    ) -> StreamingResponse:
+        database: Database = request.app.state.database
+        record = database.get_run(run_id)
+        if record is None:
+            raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
+        framework = config.resolved_framework()
+        try:
+            context = _build_export_context(database, record, framework)
+            zip_bytes = build_powerbi_zip_bytes(context, config)
+        except (
+            ValueError,
+            OSError,
+            KeyError,
+            BadZipFile,
+            InvalidFileException,
+            ElementTree.ParseError,
+        ) as exc:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail=f"Could not export Power BI pack: {exc}",
+            ) from exc
+        stem = Path(record["source_filename"]).stem
+        return StreamingResponse(
+            BytesIO(zip_bytes),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{stem}-powerbi.zip"'
             },
         )
 

@@ -106,7 +106,7 @@ function groupUnifiedLines(lines: UnifiedStatementLine[]): Array<{ section: stri
 function AmountCell({ value, currency }: { value: MoneyValue | null; currency: string }) {
   if (value === null) return <span className="missing-value">—</span>;
   return (
-    <span className="amount-value" title={`${value.currency} · ${value.scale_label}`}>
+    <span className="amount-value">
       {formatMoney(value, currency === "INR")}
     </span>
   );
@@ -286,7 +286,7 @@ export function RatiosView({ ratios }: { ratios: RatioResult[] }) {
                     </div>
                     {ratio.value === null ? (
                       <span className="status-pill exception">Unavailable</span>
-                    ) : <span className="ratio-value tabular-nums" title={`Exact engine value: ${ratio.value}${ratio.unit}`}>
+                    ) : <span className="ratio-value tabular-nums">
                       {ratioDisplay(ratio.value, ratio.unit)}
                     </span>}
                   </div>
@@ -316,7 +316,7 @@ function CheckCard({ check }: { check: CheckResult }) {
         <span className={check.passed ? "status-pill pass" : "status-pill fail"}>{check.passed ? "PASS" : "FAIL"}</span>
       </div>
       <div className="check-copy">
-        <div className="check-title"><strong>{check.code}</strong>{check.difference ? <span title={`${check.difference.currency} · ${check.difference.scale_label}`}>{formatMoney(check.difference, check.difference.currency === "INR")} <small className="scale-note">· {check.difference.scale_label}</small></span> : <span>No variance</span>}</div>
+        <div className="check-title"><strong>{check.code}</strong>{check.difference ? <span>{formatMoney(check.difference, check.difference.currency === "INR")} <small className="scale-note">· {check.difference.scale_label}</small></span> : <span>No variance</span>}</div>
         <p>{check.message}</p>
         {check.source_refs.length > 0 && <small>{check.source_refs.map(sourceLocation).join(" · ")}</small>}
       </div>

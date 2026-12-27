@@ -426,11 +426,11 @@ def _ratio_formula(
             return None
         if not use_average or prior is None or prior not in bs_by_period:
             return current
-        prior_rows = _line_index(bs_by_period[prior])
-        if code not in prior_rows:
+        prior_line_index = _line_index(bs_by_period[prior])
+        if code not in prior_line_index or code not in bs_rows:
             return None
         prior_col = get_column_letter(periods.index(prior) + 3)
-        prior_ref = f"{_quoted_sheet('Balance Sheet')}!${prior_col}${prior_rows[code]}"
+        prior_ref = f"{_quoted_sheet('Balance Sheet')}!${prior_col}${bs_rows[code]}"
         return f"(({current}+{prior_ref})/2)"
 
     def required(

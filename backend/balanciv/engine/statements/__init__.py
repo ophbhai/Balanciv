@@ -37,7 +37,7 @@ def build_statements(
         period=period,
         current_period_pat=pnl["NET_PROFIT"],
     )
-    check_results = run_checks(rows, pnl=pnl, bs=bs, cf=cf)
+    check_results = run_checks(rows, pnl=pnl, bs=bs, cf=cf, framework=framework)
 
     all_exceptions: list[AuditException] = []
     candidates = (

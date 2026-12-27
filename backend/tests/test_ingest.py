@@ -120,3 +120,82 @@ def test_ingest_unsupported_extension():
             ingest_file(tmp_path)
     finally:
         os.unlink(tmp_path)
+
+
+def test_ingest_xlsx_boolean_cell_surfaces_invalid_value(tmp_path: Path) -> None:
+    """Boolean cells in XLSX debit/credit columns must raise INVALID_VALUE, never 1/blank."""
+    from openpyxl import Workbook
+
+    xlsx_path = tmp_path / "bool_cells.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Trial Balance"
+    ws.append(
+        [
+            "data_classification",
+            "fiscal_year",
+            "account_code",
+            "account_name",
+            "currency",
+            "debit_FY26",
+            "credit_FY26",
+        ]
+    )
+    ws.append(["SYNTHETIC", "FY2025-26", "1001", "Cash", "INR", True, False])
+    wb.save(xlsx_path)
+    wb.close()
+
+    rows, exceptions = ingest_file(xlsx_path)
+    assert len(rows) == 1
+    assert rows[0].source_ref.sheet == "Trial Balance"
+    assert rows[0].debit.value is None
+    assert rows[0].credit.value is None
+    assert [exc.code for exc in exceptions] == ["INVALID_VALUE", "INVALID_VALUE"]
+
+
+def test_ingest_rejects_unrecognized_currency_across_formats(tmp_path: Path) -> None:
+    """Explicit unrecognized currency codes must raise ValueError instead of defaulting to INR."""
+    from openpyxl import Workbook
+
+    csv_path = tmp_path / "bad_currency.csv"
+    csv_path.write_text(
+        "data_classification,fiscal_year,account_code,account_name,currency,debit_FY26,credit_FY26\n"
+        "SYNTHETIC,FY2025-26,1001,Cash,XYZ,100,0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unrecognized currency code 'XYZ'"):
+        ingest_file(csv_path)
+
+    xlsx_path = tmp_path / "bad_currency.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.append(
+        [
+            "data_classification",
+            "fiscal_year",
+            "account_code",
+            "account_name",
+            "currency",
+            "debit_FY26",
+            "credit_FY26",
+        ]
+    )
+    ws.append(["SYNTHETIC", "FY2025-26", "1001", "Cash", "XYZ", "100", "0"])
+    wb.save(xlsx_path)
+    wb.close()
+    with pytest.raises(ValueError, match="Unrecognized currency code 'XYZ'"):
+        ingest_file(xlsx_path)
+
+    xml_path = tmp_path / "bad_currency.xml"
+    xml_path.write_text(
+        "<TrialBalance><LedgerEntries><LedgerEntry>"
+        "<Code>1001</Code><Name>Cash</Name><Currency>XYZ</Currency>"
+        "<Debit_FY25>100</Debit_FY25><Credit_FY25>0</Credit_FY25>"
+        "<Debit_FY26>100</Debit_FY26><Credit_FY26>0</Credit_FY26>"
+        "</LedgerEntry></LedgerEntries></TrialBalance>",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unrecognized currency code 'XYZ'"):
+        ingest_file(xml_path)

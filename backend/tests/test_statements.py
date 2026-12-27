@@ -107,3 +107,31 @@ def test_unmapped_account_is_retained_as_an_audit_exception() -> None:
     assert len(exceptions) == 1
     assert exceptions[0].code == "UNMAPPED_ACCOUNT"
     assert exceptions[0].source_ref == row.source_ref
+
+
+def test_checks_preserve_non_inr_currency_and_forward_framework(monkeypatch) -> None:
+    from balanciv.engine import checks as checks_module
+    from balanciv.engine.money import Currency
+
+    row = ledger_row_from_text(
+        account_code="1001",
+        account_name="Cash and Cash Equivalents",
+        period="FY2025-26",
+        debit_text="",
+        credit_text="0",
+        source_ref=SourceRef(file_name="usd.csv", row=2),
+        currency=Currency.USD,
+    )
+    seen_frameworks: list[AccountingFramework] = []
+    original_mapper = checks_module.map_account_to_line
+
+    def spy_mapper(name, code, *, framework=AccountingFramework.IND_AS_SCH_III):
+        seen_frameworks.append(framework)
+        return original_mapper(name, code, framework=framework)
+
+    monkeypatch.setattr(checks_module, "map_account_to_line", spy_mapper)
+    results = run_checks((row,), framework=AccountingFramework.US_GAAP)
+    assert seen_frameworks == [AccountingFramework.US_GAAP]
+    for check in results:
+        assert check.difference is not None
+        assert check.difference.currency is Currency.USD
