@@ -98,6 +98,19 @@ export interface RatioResult {
   exceptions: AuditException[];
 }
 
+export interface MappingAllocationItem {
+  canonical_code: string;
+  canonical_key: string;
+  label?: string;
+  section?: string;
+  percentage: string;
+}
+
+export interface MappingAllocationInput {
+  canonical_key: string;
+  percentage: string;
+}
+
 export interface MappingItem {
   source_account_name: string;
   source_account_code: string;
@@ -107,6 +120,7 @@ export interface MappingItem {
   normal_balance: string | null;
   confidence: string;
   status: "MAPPED" | "UNMAPPED" | "OVERRIDDEN";
+  allocations?: MappingAllocationItem[];
 }
 
 export interface LedgerRow {
@@ -270,6 +284,17 @@ export function updateMappings(
   });
 }
 
+export function updateMappingAllocations(
+  runId: string,
+  allocations: Record<string, MappingAllocationInput[]>,
+): Promise<RunSnapshot> {
+  return requestJson(`/api/runs/${encodeURIComponent(runId)}/mappings`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ allocations }),
+  });
+}
+
 export function getCanonicalCodes(): Promise<{ canonical_codes: string[] }> {
   return requestJson("/api/taxonomy/canonical-codes");
 }
@@ -282,15 +307,20 @@ export async function downloadRunWorkbook(runId: string): Promise<Blob> {
   return response.blob();
 }
 
-export type ExportTarget = "excel" | "powerbi";
+export type ExportTarget = "excel" | "powerbi" | "both";
 export type ExportFramework = "IND_AS" | "US_GAAP" | "IFRS";
 export type StatementKey = "pnl" | "balance_sheet" | "cash_flow";
 export type NumberFormatStyle = "INDIAN" | "INTERNATIONAL";
 export type PowerBITable =
   | "fact_statements"
+  | "fact_pnl"
+  | "fact_balance_sheet"
+  | "fact_cash_flow"
   | "fact_ratios"
+  | "fact_checks"
   | "dim_accounts"
   | "dim_periods"
+  | "dim_statement_lines"
   | "fact_audit_trail";
 
 export interface IncludeSections {
@@ -309,12 +339,18 @@ export interface ExcelOptions {
   include_formulas: boolean;
   number_format: NumberFormatStyle;
   freeze_panes: boolean;
+  include_print_headers_footers?: boolean;
+  professional_sheet_names?: boolean;
 }
 
 export interface PowerBIOptions {
   tables: PowerBITable[];
   include_dax_guide: boolean;
   include_schema_json: boolean;
+  include_star_schema_dims?: boolean;
+  include_dax_measures?: boolean;
+  include_power_query_script?: boolean;
+  include_relationships_manifest?: boolean;
 }
 
 export interface ExportConfig {
@@ -327,6 +363,49 @@ export interface ExportConfig {
   hide_zero_rows: boolean;
   excel_options: ExcelOptions;
   powerbi_options: PowerBIOptions;
+}
+
+export interface ExcelExportConfigPayload {
+  framework: ExportFramework;
+  periods: string[];
+  include_pnl: boolean;
+  include_balance_sheet: boolean;
+  include_cash_flow: boolean;
+  include_ratios: boolean;
+  include_checks: boolean;
+  include_audit_trail: boolean;
+  include_executive_summary: boolean;
+  use_live_formulas: boolean;
+  number_format_style: "indian" | "international";
+  include_print_headers_footers: boolean;
+  freeze_panes: boolean;
+  selected_line_items: Partial<Record<StatementKey, string[]>>;
+  selected_ratios: string[];
+  hide_zero_rows: boolean;
+}
+
+export interface PowerBiExportConfigPayload {
+  framework: ExportFramework;
+  periods: string[];
+  include_pnl: boolean;
+  include_balance_sheet: boolean;
+  include_cash_flow: boolean;
+  include_ratios: boolean;
+  include_checks: boolean;
+  include_audit_trail: boolean;
+  include_star_schema_dims: boolean;
+  include_dax_measures: boolean;
+  include_power_query_script: boolean;
+  include_relationships_manifest: boolean;
+  selected_line_items: Partial<Record<StatementKey, string[]>>;
+  selected_ratios: string[];
+  hide_zero_rows: boolean;
+}
+
+export interface ExportBundleRequest {
+  excel: ExcelExportConfigPayload;
+  powerbi: PowerBiExportConfigPayload;
+  framework?: ExportFramework;
 }
 
 export async function exportRunExcel(runId: string, config: ExportConfig): Promise<Blob> {
@@ -349,6 +428,19 @@ export async function exportRunPowerBI(runId: string, config: ExportConfig): Pro
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(config),
+    },
+  );
+  if (!response.ok) throw await readFailure(response);
+  return response.blob();
+}
+
+export async function exportRunBundle(runId: string, payload: ExportBundleRequest): Promise<Blob> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/runs/${encodeURIComponent(runId)}/export/bundle`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     },
   );
   if (!response.ok) throw await readFailure(response);

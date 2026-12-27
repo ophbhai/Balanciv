@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from balanciv.engine.mapping import AccountingFrameworkMaps, map_ledger_rows
+from balanciv.engine.mapping import AccountingFrameworkMaps, MappingAllocation, map_ledger_rows
 from balanciv.engine.model import (
     AccountingFramework,
     AuditException,
@@ -43,10 +43,13 @@ def build_pnl(
     *,
     framework: AccountingFramework,
     period: str,
+    allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
 ) -> tuple[Statement, list[AuditException]]:
     """Build P&L lines for one period using natural-balance signed amounts."""
     current_rows = period_rows(rows, period)
-    mapped, exceptions = map_ledger_rows(current_rows, framework=framework)
+    mapped, exceptions = map_ledger_rows(
+        current_rows, framework=framework, allocations=allocations
+    )
     currency = next(
         (figure.value.currency for item in mapped if (figure := item.figure).value is not None),
         Currency.INR,

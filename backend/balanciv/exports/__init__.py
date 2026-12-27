@@ -2,13 +2,16 @@
 
 from balanciv.exports.config import (
     DEFAULT_POWERBI_TABLES,
+    ExcelExportConfig,
     ExcelOptions,
+    ExportBundleRequest,
     ExportConfig,
     ExportContext,
     ExportFramework,
     ExportTarget,
     IncludeSections,
     NumberFormatStyle,
+    PowerBiExportConfig,
     PowerBIOptions,
     PowerBITable,
     StatementKey,
@@ -18,13 +21,16 @@ from balanciv.exports.powerbi_pack import build_powerbi_zip_bytes
 
 __all__ = [
     "DEFAULT_POWERBI_TABLES",
+    "ExcelExportConfig",
     "ExcelOptions",
+    "ExportBundleRequest",
     "ExportConfig",
     "ExportContext",
     "ExportFramework",
     "ExportTarget",
     "IncludeSections",
     "NumberFormatStyle",
+    "PowerBiExportConfig",
     "PowerBIOptions",
     "PowerBITable",
     "StatementKey",

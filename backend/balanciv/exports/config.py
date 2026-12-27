@@ -18,15 +18,20 @@ from balanciv.engine.model import (
 )
 from balanciv.engine.ratios import RatioResult
 
-ExportTarget = Literal["excel", "powerbi"]
+ExportTarget = Literal["excel", "powerbi", "both"]
 ExportFramework = Literal["IND_AS", "IND_AS_SCH_III", "US_GAAP", "IFRS"]
 StatementKey = Literal["pnl", "balance_sheet", "cash_flow"]
 NumberFormatStyle = Literal["INDIAN", "INTERNATIONAL"]
 PowerBITable = Literal[
     "fact_statements",
+    "fact_pnl",
+    "fact_balance_sheet",
+    "fact_cash_flow",
     "fact_ratios",
+    "fact_checks",
     "dim_accounts",
     "dim_periods",
+    "dim_statement_lines",
     "fact_audit_trail",
 ]
 
@@ -94,6 +99,8 @@ class ExcelOptions(BaseModel):
     include_formulas: bool = True
     number_format: NumberFormatStyle = "INDIAN"
     freeze_panes: bool = True
+    include_print_headers_footers: bool = True
+    professional_sheet_names: bool = False
 
 
 class PowerBIOptions(BaseModel):
@@ -104,6 +111,10 @@ class PowerBIOptions(BaseModel):
     tables: list[PowerBITable] = Field(default_factory=lambda: list(DEFAULT_POWERBI_TABLES))
     include_dax_guide: bool = True
     include_schema_json: bool = True
+    include_star_schema_dims: bool = False
+    include_dax_measures: bool = False
+    include_power_query_script: bool = False
+    include_relationships_manifest: bool = False
 
 
 class ExportConfig(BaseModel):
@@ -151,6 +162,137 @@ class ExportConfig(BaseModel):
         if self.framework == "US_GAAP":
             return AccountingFramework.US_GAAP
         return AccountingFramework.IFRS
+
+
+class ExcelExportConfig(BaseModel):
+    """Dedicated Excel-only export config used by the combined bundle endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    framework: ExportFramework = "IND_AS"
+    periods: list[str] = Field(min_length=1)
+    include_pnl: bool = True
+    include_balance_sheet: bool = True
+    include_cash_flow: bool = True
+    include_ratios: bool = True
+    include_checks: bool = True
+    include_audit_trail: bool = True
+    include_executive_summary: bool = True
+    use_live_formulas: bool = True
+    number_format_style: Literal["indian", "international"] = "indian"
+    include_print_headers_footers: bool = True
+    freeze_panes: bool = True
+    selected_line_items: dict[StatementKey, list[str]] = Field(default_factory=dict)
+    selected_ratios: list[str] = Field(default_factory=list)
+    hide_zero_rows: bool = False
+
+    def to_export_config(self) -> ExportConfig:
+        """Convert to canonical ExportConfig with professional worksheet naming."""
+        return ExportConfig(
+            target="excel",
+            framework=self.framework,
+            periods=self.periods,
+            include_sections=IncludeSections(
+                pnl=self.include_pnl,
+                balance_sheet=self.include_balance_sheet,
+                cash_flow=self.include_cash_flow,
+                ratios=self.include_ratios,
+                sanity_checks=self.include_checks,
+                exceptions=self.include_checks,
+                ledger_mapping=self.include_audit_trail,
+                audit_trail=self.include_audit_trail,
+            ),
+            selected_line_items=self.selected_line_items,
+            selected_ratios=self.selected_ratios,
+            hide_zero_rows=self.hide_zero_rows,
+            excel_options=ExcelOptions(
+                include_cover_sheet=self.include_executive_summary,
+                include_formulas=self.use_live_formulas,
+                number_format=(
+                    "INDIAN" if self.number_format_style == "indian" else "INTERNATIONAL"
+                ),
+                freeze_panes=self.freeze_panes,
+                include_print_headers_footers=self.include_print_headers_footers,
+                professional_sheet_names=True,
+            ),
+        )
+
+
+class PowerBiExportConfig(BaseModel):
+    """Dedicated Power BI-only export config used by the combined bundle endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    framework: ExportFramework = "IND_AS"
+    periods: list[str] = Field(min_length=1)
+    include_pnl: bool = True
+    include_balance_sheet: bool = True
+    include_cash_flow: bool = True
+    include_ratios: bool = True
+    include_checks: bool = True
+    include_audit_trail: bool = True
+    include_star_schema_dims: bool = True
+    include_dax_measures: bool = True
+    include_power_query_script: bool = True
+    include_relationships_manifest: bool = True
+    selected_line_items: dict[StatementKey, list[str]] = Field(default_factory=dict)
+    selected_ratios: list[str] = Field(default_factory=list)
+    hide_zero_rows: bool = False
+
+    def to_export_config(self) -> ExportConfig:
+        """Convert to canonical ExportConfig emitting only selected Power BI assets."""
+        tables: list[PowerBITable] = []
+        if self.include_pnl:
+            tables.append("fact_pnl")
+        if self.include_balance_sheet:
+            tables.append("fact_balance_sheet")
+        if self.include_cash_flow:
+            tables.append("fact_cash_flow")
+        if self.include_ratios:
+            tables.append("fact_ratios")
+        if self.include_checks:
+            tables.append("fact_checks")
+        if self.include_audit_trail:
+            tables.append("fact_audit_trail")
+        if self.include_star_schema_dims:
+            tables.extend(("dim_accounts", "dim_periods", "dim_statement_lines"))
+        return ExportConfig(
+            target="powerbi",
+            framework=self.framework,
+            periods=self.periods,
+            include_sections=IncludeSections(
+                pnl=self.include_pnl,
+                balance_sheet=self.include_balance_sheet,
+                cash_flow=self.include_cash_flow,
+                ratios=self.include_ratios,
+                sanity_checks=self.include_checks,
+                exceptions=self.include_checks,
+                ledger_mapping=self.include_audit_trail,
+                audit_trail=self.include_audit_trail,
+            ),
+            selected_line_items=self.selected_line_items,
+            selected_ratios=self.selected_ratios,
+            hide_zero_rows=self.hide_zero_rows,
+            powerbi_options=PowerBIOptions(
+                tables=tables,
+                include_dax_guide=False,
+                include_schema_json=False,
+                include_star_schema_dims=self.include_star_schema_dims,
+                include_dax_measures=self.include_dax_measures,
+                include_power_query_script=self.include_power_query_script,
+                include_relationships_manifest=self.include_relationships_manifest,
+            ),
+        )
+
+
+class ExportBundleRequest(BaseModel):
+    """Combined Excel + Power BI bundle payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    excel: ExcelExportConfig
+    powerbi: PowerBiExportConfig
+    framework: ExportFramework | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import tempfile
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any
 from xml.etree import ElementTree
-from zipfile import BadZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -31,6 +32,8 @@ from balanciv.engine.mapping import (
     ACCOUNT_ALIASES,
     CANONICAL_LINE_ITEMS,
     AccountingFrameworkMaps,
+    MappingAllocation,
+    format_allocation_pct,
     map_account_to_line,
     map_ledger_rows,
 )
@@ -44,6 +47,7 @@ from balanciv.engine.model import (
 from balanciv.engine.ratios import RatioResult, compute_ratios
 from balanciv.engine.statements import build_statements
 from balanciv.exports import (
+    ExportBundleRequest,
     ExportConfig,
     ExportContext,
     build_custom_excel_bytes,
@@ -84,6 +88,39 @@ class FrameworkUpdate(BaseModel):
     framework: AccountingFramework
 
 
+class MappingAllocationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    canonical_key: str | None = None
+    canonical_code: str | None = None
+    percentage: str | int | Decimal
+
+    @field_validator("percentage", mode="before")
+    @classmethod
+    def reject_float_or_bool_percentage(cls, value: object) -> object:
+        if isinstance(value, (bool, float)):
+            raise ValueError("Allocation percentage must be a decimal string or integer.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_entry(self) -> MappingAllocationInput:
+        code = (self.canonical_key or self.canonical_code or "").strip()
+        if not code:
+            raise ValueError("Each allocation requires canonical_key or canonical_code.")
+        try:
+            dec = self.percentage if isinstance(self.percentage, Decimal) else Decimal(
+                str(self.percentage).strip()
+            )
+        except InvalidOperation as exc:
+            raise ValueError(f"Invalid allocation percentage: {self.percentage!r}.") from exc
+        if not dec.is_finite() or dec < Decimal("0"):
+            raise ValueError("Allocation percentage must be a finite non-negative Decimal.")
+        self.canonical_key = code
+        self.canonical_code = code
+        self.percentage = dec
+        return self
+
+
 class MappingOverrideItem(BaseModel):
     source_account_name: str = Field(min_length=1, max_length=300)
     canonical_code: str = Field(min_length=1, max_length=100)
@@ -92,6 +129,9 @@ class MappingOverrideItem(BaseModel):
 class MappingUpdate(BaseModel):
     overrides: dict[str, str] | list[MappingOverrideItem] | None = None
     mappings: dict[str, str] | list[MappingOverrideItem] | None = None
+    allocations: dict[str, list[MappingAllocationInput]] | list[MappingAllocationInput] | None = (
+        None
+    )
     source_account_name: str | None = None
     canonical_code: str | None = None
 
@@ -169,12 +209,43 @@ def _apply_overrides(
     return tuple(rewritten)
 
 
+def _allocations_from_db(
+    raw: dict[str, list[dict[str, str]]],
+) -> dict[str, tuple[MappingAllocation, ...]]:
+    converted: dict[str, tuple[MappingAllocation, ...]] = {}
+    for source_name, items in raw.items():
+        converted[source_name] = tuple(
+            MappingAllocation(
+                canonical_code=item["canonical_code"],
+                percentage=Decimal(item["percentage"]),
+            )
+            for item in items
+        )
+    return converted
+
+
+def _allocations_to_db(
+    allocations: dict[str, tuple[MappingAllocation, ...]],
+) -> dict[str, list[dict[str, str]]]:
+    return {
+        source_name: [
+            {
+                "canonical_code": item.canonical_code,
+                "percentage": format_allocation_pct(item.percentage),
+            }
+            for item in items
+        ]
+        for source_name, items in allocations.items()
+    }
+
+
 def _process_run(
     raw_input_bytes: bytes,
     *,
     source_filename: str,
     framework: AccountingFramework,
     overrides: dict[str, str],
+    allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
 ) -> PipelineResult:
     """Run ingestion, mapping, statements, checks, and ratios through the engine."""
     with tempfile.TemporaryDirectory(prefix="balanciv-run-") as temporary_directory:
@@ -185,13 +256,19 @@ def _process_run(
     original_rows = tuple(ingested_rows)
     if not original_rows:
         raise ValueError("The uploaded file did not contain any trial balance rows.")
+    effective_allocations: dict[str, tuple[MappingAllocation, ...]] = (
+        dict(allocations) if allocations is not None else {}
+    )
+    for name, code in overrides.items():
+        effective_allocations.setdefault(
+            name, (MappingAllocation(canonical_code=code, percentage=Decimal("100")),)
+        )
     known_names = {row.account_name for row in original_rows}
-    unknown_names = sorted(set(overrides) - known_names)
+    unknown_names = sorted(set(effective_allocations) - known_names)
     if unknown_names:
         joined_names = ", ".join(unknown_names)
         raise ValueError(f"Mapping override account names were not found: {joined_names}")
-    rows = _apply_overrides(original_rows, overrides)
-    periods = sorted({row.period for row in rows})
+    periods = sorted({row.period for row in original_rows})
     if not periods:
         raise ValueError("The uploaded file did not contain a reporting period.")
 
@@ -203,7 +280,10 @@ def _process_run(
     ratios: list[RatioResult] = []
     for period in periods:
         pnl, balance_sheet, cash_flow, period_checks, period_exceptions = build_statements(
-            rows, framework=framework, period=period
+            original_rows,
+            framework=framework,
+            period=period,
+            allocations=effective_allocations,
         )
         statements.extend((pnl, balance_sheet, cash_flow))
         for check in period_checks:
@@ -225,7 +305,9 @@ def _process_run(
         ratios.extend(compute_ratios(pnl, balance_sheet, cash_flow, prior_balance_sheet))
         prior_balance_sheet = balance_sheet
 
-    mapped_rows, mapping_exceptions = map_ledger_rows(rows, framework=framework)
+    mapped_rows, mapping_exceptions = map_ledger_rows(
+        original_rows, framework=framework, allocations=effective_allocations
+    )
     del mapped_rows
     for exception in mapping_exceptions:
         if exception not in exceptions:
@@ -233,12 +315,71 @@ def _process_run(
 
     mappings: list[dict[str, Any]] = []
     unmapped_items: list[dict[str, Any]] = []
-    for original_row, calculation_row in zip(original_rows, rows, strict=True):
-        canonical, confidence, normal_balance = map_account_to_line(
-            calculation_row.account_name, calculation_row.account_code, framework=framework
+    for original_row in original_rows:
+        explicit = effective_allocations.get(original_row.account_name)
+        if explicit is not None:
+            active_allocs = [item for item in explicit if item.percentage > Decimal("0")]
+            alloc_payload = [
+                {
+                    "canonical_code": item.canonical_code,
+                    "canonical_key": item.canonical_code,
+                    "label": AccountingFrameworkMaps.get_label(framework, item.canonical_code),
+                    "section": AccountingFrameworkMaps.section_for_code(
+                        item.canonical_code, framework
+                    ),
+                    "percentage": format_allocation_pct(item.percentage),
+                }
+                for item in active_allocs
+            ]
+            primary = active_allocs[0].canonical_code if active_allocs else None
+            status = "OVERRIDDEN" if active_allocs else "UNMAPPED"
+            normal_balance = None
+            if primary is not None:
+                _c, _conf, nb = map_account_to_line(
+                    _CANONICAL_ALIASES.get(primary, primary), None, framework=framework
+                )
+                normal_balance = None if nb is None else nb.value
+            item_dict: dict[str, Any] = {
+                "source_account_name": original_row.account_name,
+                "source_account_code": original_row.account_code,
+                "canonical_code": primary,
+                "label": (
+                    AccountingFrameworkMaps.get_label(framework, primary)
+                    if primary is not None
+                    else None
+                ),
+                "section": (
+                    AccountingFrameworkMaps.section_for_code(primary, framework)
+                    if primary is not None
+                    else None
+                ),
+                "normal_balance": normal_balance,
+                "confidence": "1.0" if active_allocs else "0.0",
+                "status": status,
+                "allocations": alloc_payload,
+            }
+            mappings.append(item_dict)
+            if not active_allocs:
+                unmapped_items.append(item_dict)
+            continue
+
+        canonical, confidence, opt_normal_balance = map_account_to_line(
+            original_row.account_name, original_row.account_code, framework=framework
         )
-        override_code = overrides.get(original_row.account_name)
-        item: dict[str, Any] = {
+        auto_allocs = (
+            [
+                {
+                    "canonical_code": canonical,
+                    "canonical_key": canonical,
+                    "label": AccountingFrameworkMaps.get_label(framework, canonical),
+                    "section": AccountingFrameworkMaps.section_for_code(canonical, framework),
+                    "percentage": "100",
+                }
+            ]
+            if canonical is not None
+            else []
+        )
+        item_dict = {
             "source_account_name": original_row.account_name,
             "source_account_code": original_row.account_code,
             "canonical_code": canonical,
@@ -252,15 +393,14 @@ def _process_run(
                 if canonical is not None
                 else None
             ),
-            "normal_balance": None if normal_balance is None else normal_balance.value,
+            "normal_balance": None if opt_normal_balance is None else opt_normal_balance.value,
             "confidence": str(confidence),
-            "status": "OVERRIDDEN" if override_code is not None else (
-                "MAPPED" if canonical is not None else "UNMAPPED"
-            ),
+            "status": "MAPPED" if canonical is not None else "UNMAPPED",
+            "allocations": auto_allocs,
         }
-        mappings.append(item)
+        mappings.append(item_dict)
         if canonical is None:
-            unmapped_items.append(item)
+            unmapped_items.append(item_dict)
 
     return PipelineResult(
         ledger_rows=original_rows,
@@ -329,20 +469,77 @@ def _mapping_payload(payload: MappingUpdate) -> dict[str, str]:
     )
 
 
-def _validate_overrides(overrides: dict[str, str]) -> None:
-    for source_name, canonical_code in overrides.items():
+def _allocation_payload(
+    payload: MappingUpdate,
+) -> dict[str, tuple[MappingAllocation, ...]]:
+    if isinstance(payload.allocations, dict):
+        result: dict[str, tuple[MappingAllocation, ...]] = {}
+        for source_name, items in payload.allocations.items():
+            name = source_name.strip()
+            if not name:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY, detail="Account name is required."
+                )
+            result[name] = tuple(
+                MappingAllocation(
+                    canonical_code=str(item.canonical_key),
+                    percentage=(
+                        item.percentage
+                        if isinstance(item.percentage, Decimal)
+                        else Decimal(str(item.percentage))
+                    ),
+                )
+                for item in items
+            )
+        return result
+    if isinstance(payload.allocations, list) and payload.source_account_name is not None:
+        name = payload.source_account_name.strip()
+        if not name:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY, detail="Account name is required."
+            )
+        return {
+            name: tuple(
+                MappingAllocation(
+                    canonical_code=str(item.canonical_key),
+                    percentage=(
+                        item.percentage
+                        if isinstance(item.percentage, Decimal)
+                        else Decimal(str(item.percentage))
+                    ),
+                )
+                for item in payload.allocations
+            )
+        }
+    legacy = _mapping_payload(payload)
+    return {
+        name: (MappingAllocation(canonical_code=code, percentage=Decimal("100")),)
+        for name, code in legacy.items()
+    }
+
+
+def _validate_allocations(
+    allocations: dict[str, tuple[MappingAllocation, ...]],
+) -> None:
+    for source_name, items in allocations.items():
         if not source_name.strip():
             raise HTTPException(
                 HTTPStatus.UNPROCESSABLE_ENTITY, detail="Account name is required."
             )
-        if (
-            canonical_code not in CANONICAL_LINE_ITEMS
-            or canonical_code not in _SUPPORTED_OVERRIDE_CODES
-        ):
-            raise HTTPException(
-                HTTPStatus.UNPROCESSABLE_ENTITY,
-                detail=f"Unsupported canonical account code: {canonical_code!r}.",
-            )
+        seen_codes: set[str] = set()
+        for item in items:
+            code = item.canonical_code
+            if code not in CANONICAL_LINE_ITEMS or code not in _SUPPORTED_OVERRIDE_CODES:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail=f"Unsupported canonical account code: {code!r}.",
+                )
+            if code in seen_codes:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail=f"Duplicate canonical allocation {code!r} for {source_name!r}.",
+                )
+            seen_codes.add(code)
 
 
 def create_app(db_path: str | Path | None = None) -> FastAPI:
@@ -529,17 +726,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         record = database.get_run(run_id)
         if record is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
-        requested = _mapping_payload(payload)
-        _validate_overrides(requested)
-        overrides = database.get_mapping_overrides(run_id)
-        overrides.update(requested)
+        requested = _allocation_payload(payload)
+        _validate_allocations(requested)
+        allocations = _allocations_from_db(database.get_mapping_allocations(run_id))
+        allocations.update(requested)
         framework = AccountingFramework(record["framework"])
         try:
             result = _process_run(
                 record["raw_input_bytes"],
                 source_filename=record["source_filename"],
                 framework=framework,
-                overrides=overrides,
+                overrides={},
+                allocations=allocations,
             )
         except (
             ValueError,
@@ -554,9 +752,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 detail=f"Could not recompute run: {exc}",
             ) from exc
         snapshot = _result_json(result, framework=framework)
-        database.update_run_mapping_results(
+        database.update_run_mapping_allocations(
             run_id,
-            overrides=requested,
+            allocations=_allocations_to_db(requested),
             framework=framework.value,
             result_json=snapshot,
         )
@@ -573,13 +771,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         record = database.get_run(run_id)
         if record is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
-        overrides = database.get_mapping_overrides(run_id)
+        allocations = _allocations_from_db(database.get_mapping_allocations(run_id))
         try:
             result = _process_run(
                 record["raw_input_bytes"],
                 source_filename=record["source_filename"],
                 framework=payload.framework,
-                overrides=overrides,
+                overrides={},
+                allocations=allocations,
             )
         except (
             ValueError,
@@ -607,13 +806,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         if record is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
         framework = AccountingFramework(record["framework"])
-        overrides = database.get_mapping_overrides(run_id)
+        allocations = _allocations_from_db(database.get_mapping_allocations(run_id))
         try:
             result = _process_run(
                 record["raw_input_bytes"],
                 source_filename=record["source_filename"],
                 framework=framework,
-                overrides=overrides,
+                overrides={},
+                allocations=allocations,
             )
             with tempfile.TemporaryDirectory(prefix="balanciv-export-") as temporary_directory:
                 output_path = Path(temporary_directory) / "balanciv-report.xlsx"
@@ -653,13 +853,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         record: RunRecord,
         framework: AccountingFramework,
     ) -> ExportContext:
-        overrides = database.get_mapping_overrides(record["id"])
+        allocations = _allocations_from_db(database.get_mapping_allocations(record["id"]))
         project = database.get_project(record["project_id"])
         result = _process_run(
             record["raw_input_bytes"],
             source_filename=record["source_filename"],
             framework=framework,
-            overrides=overrides,
+            overrides={},
+            allocations=allocations,
         )
         return ExportContext(
             project_name=project["name"] if project is not None else "Balanciv Project",
@@ -737,6 +938,60 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{stem}-powerbi.zip"'
+            },
+        )
+
+    @app.post("/api/runs/{run_id}/export/bundle")
+    def export_run_bundle(
+        run_id: str, payload: ExportBundleRequest, request: Request
+    ) -> StreamingResponse:
+        database: Database = request.app.state.database
+        record = database.get_run(run_id)
+        if record is None:
+            raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
+        excel_cfg = payload.excel.to_export_config()
+        pbi_cfg = payload.powerbi.to_export_config()
+        if payload.framework is not None:
+            excel_cfg = excel_cfg.model_copy(update={"framework": payload.framework})
+            pbi_cfg = pbi_cfg.model_copy(update={"framework": payload.framework})
+        try:
+            excel_context = _build_export_context(
+                database, record, excel_cfg.resolved_framework()
+            )
+            excel_bytes = build_custom_excel_bytes(excel_context, excel_cfg)
+            pbi_context = _build_export_context(
+                database, record, pbi_cfg.resolved_framework()
+            )
+            pbi_zip_bytes = build_powerbi_zip_bytes(pbi_context, pbi_cfg)
+        except (
+            ValueError,
+            OSError,
+            KeyError,
+            BadZipFile,
+            InvalidFileException,
+            ElementTree.ParseError,
+        ) as exc:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail=f"Could not export combined bundle: {exc}",
+            ) from exc
+
+        stem = Path(record["source_filename"]).stem
+        safe_entity = "".join(
+            ch if ch.isalnum() or ch in {"-", "_"} else "_"
+            for ch in excel_context.entity_name.strip()
+        ).strip("_") or "balanciv"
+        bundle_buf = BytesIO()
+        with ZipFile(bundle_buf, mode="w", compression=ZIP_DEFLATED) as bundle:
+            bundle.writestr(f"excel/{safe_entity}_{stem}_report.xlsx", excel_bytes)
+            with ZipFile(BytesIO(pbi_zip_bytes), mode="r") as pbi_archive:
+                for member in pbi_archive.namelist():
+                    bundle.writestr(f"powerbi/{member}", pbi_archive.read(member))
+        return StreamingResponse(
+            BytesIO(bundle_buf.getvalue()),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{stem}-bundle.zip"'
             },
         )
 

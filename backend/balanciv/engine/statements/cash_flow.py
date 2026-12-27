@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from balanciv.engine.mapping import map_ledger_rows
+from balanciv.engine.mapping import MappingAllocation, map_ledger_rows
 from balanciv.engine.model import (
     AccountingFramework,
     AuditException,
@@ -60,10 +60,13 @@ def build_cash_flow(
     framework: AccountingFramework,
     period: str,
     current_period_pat: StatementLine,
+    allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
 ) -> tuple[Statement, list[AuditException]]:
     """Build CFO, CFI, CFF and net change using opening and closing TB balances."""
     current_rows = period_rows(rows, period)
-    mapped_current, exceptions = map_ledger_rows(current_rows, framework=framework)
+    mapped_current, exceptions = map_ledger_rows(
+        current_rows, framework=framework, allocations=allocations
+    )
     available_periods = periods(rows)
     prior_periods = tuple(candidate for candidate in available_periods if candidate < period)
     prior_period = prior_periods[-1] if prior_periods else None
@@ -72,7 +75,7 @@ def build_cash_flow(
         prior_label = "the prior period"
     else:
         mapped_prior_list, prior_exceptions = map_ledger_rows(
-            period_rows(rows, prior_period), framework=framework
+            period_rows(rows, prior_period), framework=framework, allocations=allocations
         )
         mapped_prior = tuple(mapped_prior_list)
         exceptions.extend(prior_exceptions)

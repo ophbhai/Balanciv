@@ -637,3 +637,413 @@ def test_manual_mapping_override_reflected_in_custom_excel_and_powerbi_audit_tra
             if row["ledger_name"] == "Unclassified Service Fee"
         ]
         assert matched_pbi == ["OTHER_OPERATING_EXPENSES"]
+
+
+def test_mapping_split_allocations_unmapped_and_over_allocation(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        payload = _upload_fixture(client, str(project["id"]), "indian_sme_tb_valid.csv")
+        run_id = payload["run"]["id"]
+
+        pnl_before = _statement(payload, "PROFIT_AND_LOSS", "FY2025-26")
+        base_cogs = Decimal(_line(pnl_before, "COST_OF_GOODS_SOLD")["figure"]["value"]["amount"])
+        base_opex = Decimal(
+            _line(pnl_before, "OTHER_OPERATING_EXPENSES")["figure"]["value"]["amount"]
+        )
+        base_net = Decimal(_line(pnl_before, "NET_PROFIT")["figure"]["value"]["amount"])
+
+        repairs_row = next(
+            row
+            for row in payload["trial_balance"]
+            if row["account_name"] == "Repairs and Maintenance" and row["period"] == "FY2025-26"
+        )
+        repairs_amt = Decimal(repairs_row["debit"]["value"]["amount"]) - Decimal(
+            repairs_row["credit"]["value"]["amount"]
+        )
+
+        # (a) 60% / 40% split between COGS and OTHER_OPERATING_EXPENSES
+        split_resp = client.patch(
+            f"/api/runs/{run_id}/mappings",
+            json={
+                "allocations": {
+                    "Repairs and Maintenance": [
+                        {"canonical_key": "COST_OF_GOODS_SOLD", "percentage": "60"},
+                        {"canonical_key": "OTHER_OPERATING_EXPENSES", "percentage": "40"},
+                    ]
+                }
+            },
+        )
+        assert split_resp.status_code == 200, split_resp.text
+        split_data = split_resp.json()
+        pnl_split = _statement(split_data, "PROFIT_AND_LOSS", "FY2025-26")
+        assert Decimal(_line(pnl_split, "COST_OF_GOODS_SOLD")["figure"]["value"]["amount"]) == (
+            base_cogs + repairs_amt * Decimal("0.60")
+        )
+        assert Decimal(
+            _line(pnl_split, "OTHER_OPERATING_EXPENSES")["figure"]["value"]["amount"]
+        ) == (base_opex - repairs_amt * Decimal("0.60"))
+        assert Decimal(_line(pnl_split, "NET_PROFIT")["figure"]["value"]["amount"]) == base_net
+
+        alloc_check = next(
+            chk for chk in split_data["checks"] if chk["code"] == "ALLOCATION_TOTAL"
+        )
+        assert alloc_check["passed"] is True
+        bs_26 = next(
+            chk
+            for chk in split_data["checks"]
+            if chk["code"] == "BS_TALLY" and "[FY2025-26]" in chk["message"]
+        )
+        assert bs_26["passed"] is True
+
+        # Verify allocation_pct appears in custom Excel & Power BI audit trail exports.
+        excel_resp = client.post(
+            f"/api/runs/{run_id}/export/excel",
+            json={
+                "target": "excel",
+                "framework": "IND_AS",
+                "periods": ["FY2025-26"],
+                "include_sections": {
+                    "pnl": False,
+                    "balance_sheet": False,
+                    "cash_flow": False,
+                    "ratios": False,
+                    "sanity_checks": False,
+                    "exceptions": False,
+                    "ledger_mapping": False,
+                    "audit_trail": True,
+                },
+                "excel_options": {"include_cover_sheet": False},
+            },
+        )
+        assert excel_resp.status_code == 200, excel_resp.text
+        wb = load_workbook(BytesIO(excel_resp.content), data_only=False)
+        audit = wb["Audit Trail"]
+        excel_splits = [
+            (audit.cell(r, 4).value, str(audit.cell(r, 5).value))
+            for r in range(5, audit.max_row + 1)
+            if audit.cell(r, 3).value == "Repairs and Maintenance"
+        ]
+        wb.close()
+        assert excel_splits == [
+            ("COST_OF_GOODS_SOLD", "60"),
+            ("OTHER_OPERATING_EXPENSES", "40"),
+        ]
+
+        pbi_resp = client.post(
+            f"/api/runs/{run_id}/export/powerbi",
+            json={
+                "target": "powerbi",
+                "framework": "IND_AS",
+                "periods": ["FY2025-26"],
+                "powerbi_options": {
+                    "tables": ["fact_audit_trail"],
+                    "include_dax_guide": False,
+                    "include_schema_json": False,
+                },
+            },
+        )
+        assert pbi_resp.status_code == 200, pbi_resp.text
+        with ZipFile(BytesIO(pbi_resp.content), "r") as archive:
+            pbi_rows = list(
+                csv.DictReader(StringIO(archive.read("fact_audit_trail.csv").decode("utf-8")))
+            )
+        pbi_splits = [
+            (row["mapped_key"], row["allocation_pct"])
+            for row in pbi_rows
+            if row["ledger_name"] == "Repairs and Maintenance"
+        ]
+        assert pbi_splits == [
+            ("COST_OF_GOODS_SOLD", "60"),
+            ("OTHER_OPERATING_EXPENSES", "40"),
+        ]
+
+        # (b) Deselect all (allocations: []) marks account explicitly UNMAPPED.
+        clear_resp = client.patch(
+            f"/api/runs/{run_id}/mappings",
+            json={"allocations": {"Repairs and Maintenance": []}},
+        )
+        assert clear_resp.status_code == 200, clear_resp.text
+        clear_data = clear_resp.json()
+        repairs_map = next(
+            m
+            for m in clear_data["mappings"]
+            if m["source_account_name"] == "Repairs and Maintenance"
+        )
+        assert repairs_map["status"] == "UNMAPPED"
+        assert repairs_map["allocations"] == []
+        assert any(
+            m["source_account_name"] == "Repairs and Maintenance"
+            for m in clear_data["unmapped_items"]
+        )
+
+        # (c) Over-allocation (100% + 100% = 200%) posts both w/o plugs & fails ALLOCATION_TOTAL.
+        over_resp = client.patch(
+            f"/api/runs/{run_id}/mappings",
+            json={
+                "allocations": {
+                    "Repairs and Maintenance": [
+                        {"canonical_key": "COST_OF_GOODS_SOLD", "percentage": "100"},
+                        {"canonical_key": "OTHER_OPERATING_EXPENSES", "percentage": "100"},
+                    ]
+                }
+            },
+        )
+        assert over_resp.status_code == 200, over_resp.text
+        over_data = over_resp.json()
+        pnl_over = _statement(over_data, "PROFIT_AND_LOSS", "FY2025-26")
+        assert Decimal(_line(pnl_over, "COST_OF_GOODS_SOLD")["figure"]["value"]["amount"]) == (
+            base_cogs + repairs_amt
+        )
+        assert Decimal(
+            _line(pnl_over, "OTHER_OPERATING_EXPENSES")["figure"]["value"]["amount"]
+        ) == base_opex
+        alloc_fail = next(
+            chk for chk in over_data["checks"] if chk["code"] == "ALLOCATION_TOTAL"
+        )
+        assert alloc_fail["passed"] is False
+        assert "200%" in alloc_fail["message"]
+        assert "Repairs and Maintenance" in alloc_fail["message"]
+        bs_fail = next(
+            chk
+            for chk in over_data["checks"]
+            if chk["code"] == "BS_TALLY" and "[FY2025-26]" in chk["message"]
+        )
+        assert bs_fail["passed"] is False
+
+
+def test_excel_only_pnl_tab_print_headers_and_footers(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        payload = _upload_fixture(client, str(project["id"]), "indian_sme_tb_valid.csv")
+        run_id = payload["run"]["id"]
+
+        resp = client.post(
+            f"/api/runs/{run_id}/export/excel",
+            json={
+                "target": "excel",
+                "framework": "IND_AS",
+                "periods": ["FY2025-26"],
+                "include_sections": {
+                    "pnl": True,
+                    "balance_sheet": False,
+                    "cash_flow": False,
+                    "ratios": False,
+                    "sanity_checks": False,
+                    "exceptions": False,
+                    "ledger_mapping": False,
+                    "audit_trail": False,
+                },
+                "excel_options": {
+                    "include_cover_sheet": False,
+                    "include_formulas": True,
+                    "number_format": "INDIAN",
+                    "freeze_panes": True,
+                    "include_print_headers_footers": True,
+                    "professional_sheet_names": True,
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        wb = load_workbook(BytesIO(resp.content), data_only=False)
+        assert wb.sheetnames == ["Profit & Loss"]
+        ws = wb["Profit & Loss"]
+        assert ws.oddHeader is not None
+        assert ws.oddHeader.center.text == "Profit & Loss"
+        assert "FY2025-26" in (ws.oddHeader.right.text or "")
+        assert ws.oddFooter is not None
+        assert "Balanciv" in (ws.oddFooter.left.text or "")
+        assert ws.oddFooter.center.text == "Page &P of &N"
+        assert ws.page_setup.orientation == ws.ORIENTATION_LANDSCAPE
+        assert ws.page_setup.fitToWidth == 1
+        for row in ws.iter_rows(values_only=True):
+            for cell_val in row:
+                if isinstance(cell_val, str):
+                    assert "#REF!" not in cell_val
+                    assert "StatementLine(" not in cell_val
+        wb.close()
+
+
+def test_excel_ratios_only_falls_back_to_exact_values_without_ref_errors(
+    tmp_path: Path,
+) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        payload = _upload_fixture(client, str(project["id"]), "indian_sme_tb_valid.csv")
+        run_id = payload["run"]["id"]
+
+        resp = client.post(
+            f"/api/runs/{run_id}/export/excel",
+            json={
+                "target": "excel",
+                "framework": "IND_AS",
+                "periods": ["FY2025-26"],
+                "include_sections": {
+                    "pnl": False,
+                    "balance_sheet": False,
+                    "cash_flow": False,
+                    "ratios": True,
+                    "sanity_checks": False,
+                    "exceptions": False,
+                    "ledger_mapping": False,
+                    "audit_trail": False,
+                },
+                "excel_options": {
+                    "include_cover_sheet": False,
+                    "include_formulas": True,
+                    "professional_sheet_names": True,
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        wb = load_workbook(BytesIO(resp.content), data_only=False)
+        assert wb.sheetnames == ["Financial Ratios"]
+        ws = wb["Financial Ratios"]
+        assert ws.max_row >= 5
+        for row in ws.iter_rows(min_row=5, values_only=True):
+            for cell_val in row:
+                if isinstance(cell_val, str):
+                    assert "#REF!" not in cell_val
+                    assert "StatementLine(" not in cell_val
+                    assert not cell_val.startswith("=")
+        wb.close()
+
+
+def test_powerbi_upgraded_assets_and_raw_numeric_columns(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        payload = _upload_fixture(client, str(project["id"]), "indian_sme_tb_valid.csv")
+        run_id = payload["run"]["id"]
+
+        resp = client.post(
+            f"/api/runs/{run_id}/export/powerbi",
+            json={
+                "target": "powerbi",
+                "framework": "IFRS",
+                "periods": ["FY2024-25", "FY2025-26"],
+                "powerbi_options": {
+                    "tables": [
+                        "fact_pnl",
+                        "fact_ratios",
+                        "fact_checks",
+                        "dim_accounts",
+                        "dim_periods",
+                        "dim_statement_lines",
+                    ],
+                    "include_dax_guide": False,
+                    "include_schema_json": False,
+                    "include_star_schema_dims": True,
+                    "include_dax_measures": True,
+                    "include_power_query_script": True,
+                    "include_relationships_manifest": True,
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        with ZipFile(BytesIO(resp.content), "r") as archive:
+            names = set(archive.namelist())
+            assert {
+                "fact_pnl.csv",
+                "fact_ratios.csv",
+                "fact_checks.csv",
+                "dim_accounts.csv",
+                "dim_periods.csv",
+                "dim_statement_lines.csv",
+                "dax_measures.dax",
+                "load_balanciv.pq",
+                "relationships.json",
+                "README_POWERBI.txt",
+            }.issubset(names)
+            pnl_rows = list(csv.DictReader(StringIO(archive.read("fact_pnl.csv").decode("utf-8"))))
+            assert pnl_rows
+            for row in pnl_rows:
+                if row["amount"]:
+                    assert "," not in row["amount"]
+                    assert "₹" not in row["amount"]
+                    Decimal(row["amount"])
+            dax_text = archive.read("dax_measures.dax").decode("utf-8")
+            assert "Revenue" in dax_text
+            pq_text = archive.read("load_balanciv.pq").decode("utf-8")
+            assert "fact_pnl.csv" in pq_text
+            rel_text = archive.read("relationships.json").decode("utf-8")
+            assert "dim_statement_lines.line_code" in rel_text
+
+
+def test_bundle_export_combines_independent_excel_and_powerbi_configs(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        payload = _upload_fixture(client, str(project["id"]), "indian_sme_tb_valid.csv")
+        run_id = payload["run"]["id"]
+
+        resp = client.post(
+            f"/api/runs/{run_id}/export/bundle",
+            json={
+                "excel": {
+                    "framework": "IND_AS",
+                    "periods": ["FY2025-26"],
+                    "include_pnl": True,
+                    "include_balance_sheet": False,
+                    "include_cash_flow": False,
+                    "include_ratios": False,
+                    "include_checks": False,
+                    "include_audit_trail": False,
+                    "include_executive_summary": True,
+                    "use_live_formulas": True,
+                    "number_format_style": "indian",
+                    "include_print_headers_footers": True,
+                    "freeze_panes": True,
+                },
+                "powerbi": {
+                    "framework": "US_GAAP",
+                    "periods": ["FY2024-25", "FY2025-26"],
+                    "include_pnl": False,
+                    "include_balance_sheet": True,
+                    "include_cash_flow": False,
+                    "include_ratios": True,
+                    "include_checks": False,
+                    "include_audit_trail": True,
+                    "include_star_schema_dims": True,
+                    "include_dax_measures": True,
+                    "include_power_query_script": True,
+                    "include_relationships_manifest": True,
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        with ZipFile(BytesIO(resp.content), "r") as bundle:
+            members = bundle.namelist()
+            excel_members = [m for m in members if m.startswith("excel/") and m.endswith(".xlsx")]
+            assert len(excel_members) == 1
+            wb = load_workbook(BytesIO(bundle.read(excel_members[0])), data_only=False)
+            assert wb.sheetnames == ["Executive Summary", "Profit & Loss"]
+            wb.close()
+
+            pbi_members = {m for m in members if m.startswith("powerbi/")}
+            assert "powerbi/fact_balance_sheet.csv" in pbi_members
+            assert "powerbi/fact_ratios.csv" in pbi_members
+            assert "powerbi/fact_audit_trail.csv" in pbi_members
+            assert "powerbi/fact_pnl.csv" not in pbi_members
+            assert "powerbi/dax_measures.dax" in pbi_members
+            assert "powerbi/load_balanciv.pq" in pbi_members
+            assert "powerbi/relationships.json" in pbi_members
+
+        # Empty Excel side inside bundle returns clean HTTP 422.
+        empty_resp = client.post(
+            f"/api/runs/{run_id}/export/bundle",
+            json={
+                "excel": {
+                    "periods": ["FY2025-26"],
+                    "include_pnl": False,
+                    "include_balance_sheet": False,
+                    "include_cash_flow": False,
+                    "include_ratios": False,
+                    "include_checks": False,
+                    "include_audit_trail": False,
+                    "include_executive_summary": False,
+                },
+                "powerbi": {
+                    "periods": ["FY2025-26"],
+                    "include_pnl": True,
+                },
+            },
+        )
+        assert empty_resp.status_code == 422

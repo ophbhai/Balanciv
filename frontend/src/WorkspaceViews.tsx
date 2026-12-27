@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type {
   AuditException,
   CheckResult,
   Figure,
+  MappingAllocationInput,
   MappingItem,
   MoneyValue,
   RatioResult,
@@ -18,7 +19,9 @@ import {
   sourceLocation,
   statementLabel,
 } from "./format";
-import { GlassSelect } from "./GlassSelect";
+import { GlassSegmentedControl } from "./GlassSegmentedControl";
+import { MappingMultiSelect } from "./MappingMultiSelect";
+import { LIQUID_SPRING, MICRO_TRANSITION, TAP_SCALE } from "./motion";
 
 export type WorkspaceTab = "Statements" | "Ratios" | "Checks & Exceptions" | "Ledger Mapping";
 
@@ -27,30 +30,6 @@ export interface AuditSelection {
   period: string;
   currency: string;
   scale: string;
-}
-
-function LiquidSegment({
-  active,
-  children,
-  group,
-  onClick,
-}: {
-  active: boolean;
-  children: string;
-  group: string;
-  onClick: () => void;
-}) {
-  return (
-    <motion.button
-      className={active ? "segment active" : "segment"}
-      onClick={onClick}
-      type="button"
-      whileTap={{ scale: 0.97 }}
-    >
-      {active && <motion.span className="liquid-pill-indicator" layoutId={`segment-${group}`} transition={{ type: "spring", stiffness: 440, damping: 35, mass: 0.72 }} />}
-      <span className="segment-label">{children}</span>
-    </motion.button>
-  );
 }
 
 interface StatementsViewProps {
@@ -154,29 +133,39 @@ export function StatementsView({ statements, onInspect }: StatementsViewProps) {
           <p className="eyebrow">Financial statements</p>
           <h2>Statement workspace</h2>
         </div>
-        <div className="segmented-control statement-periods" aria-label="Reporting period">
-          <LiquidSegment active={selectedPeriod === "ALL"} group="statement-period" onClick={() => setSelectedPeriod("ALL")}>All periods</LiquidSegment>
-          {periods.map((period) => (
-            <LiquidSegment active={selectedPeriod === period} group="statement-period" key={period} onClick={() => setSelectedPeriod(period)}>{period}</LiquidSegment>
-          ))}
-        </div>
+        <GlassSegmentedControl
+          ariaLabel="Reporting period"
+          className="statement-periods"
+          onChange={setSelectedPeriod}
+          options={[
+            { value: "ALL", label: "All periods" },
+            ...periods.map((period) => ({ value: period, label: period })),
+          ]}
+          role="group"
+          size="sm"
+          value={selectedPeriod}
+        />
       </div>
 
-      <div className="segmented-control sub-tabs" aria-label="Statement type">
-        {([
-          ["PROFIT_AND_LOSS", "P&L"],
-          ["BALANCE_SHEET", "Balance Sheet"],
-          ["CASH_FLOW", "Cash Flow"],
-        ] as const).map(([statementType, label]) => (
-          <LiquidSegment active={selectedType === statementType} group="statement-type" key={statementType} onClick={() => setSelectedType(statementType)}>{label}</LiquidSegment>
-        ))}
-      </div>
+      <GlassSegmentedControl<Statement["statement_type"]>
+        ariaLabel="Statement type"
+        className="sub-tabs"
+        onChange={setSelectedType}
+        options={[
+          { value: "PROFIT_AND_LOSS", label: "P&L" },
+          { value: "BALANCE_SHEET", label: "Balance Sheet" },
+          { value: "CASH_FLOW", label: "Cash Flow" },
+        ]}
+        role="tablist"
+        size="sm"
+        value={selectedType}
+      />
 
       <AnimatePresence mode="wait" initial={false}>
       {visibleStatements.length === 0 ? (
-        <motion.div className="glass-panel empty-panel" key="empty" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.2 }}>No statement data is available for this period.</motion.div>
+        <motion.div className="glass-panel empty-panel" key="empty" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={MICRO_TRANSITION}>No statement data is available for this period.</motion.div>
       ) : (
-        <motion.article className="glass-panel statement-card" key={`${selectedType}-${selectedPeriod}`} initial={{ opacity: 0, y: 7, filter: "blur(3px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -4, filter: "blur(2px)" }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
+        <motion.article className="glass-panel statement-card" key={`${selectedType}-${selectedPeriod}`} initial={{ opacity: 0, y: 7, filter: "blur(3px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -4, filter: "blur(2px)" }} transition={MICRO_TRANSITION}>
           <div className="statement-card-heading">
             <div>
               <h3>{statementTitle}</h3>
@@ -205,7 +194,7 @@ export function StatementsView({ statements, onInspect }: StatementsViewProps) {
                       <tr className={row.line.is_subtotal ? "statement-line subtotal" : "statement-line"} key={row.line.code}>
                         <td>
                           {firstCell && (
-                            <motion.button className="line-inspect-button" onClick={() => inspect(firstCell)} type="button" whileTap={{ scale: 0.985 }}>
+                            <motion.button className="line-inspect-button" onClick={() => inspect(firstCell)} type="button" whileTap={TAP_SCALE}>
                               <span>{row.line.label}</span><span className="line-code">{row.line.code}</span>
                             </motion.button>
                           )}
@@ -220,7 +209,7 @@ export function StatementsView({ statements, onInspect }: StatementsViewProps) {
                                   className="statement-value-button"
                                   onClick={() => inspect(cell)}
                                   type="button"
-                                  whileTap={{ scale: 0.985 }}
+                                  whileTap={TAP_SCALE}
                                 >
                                   <AmountCell value={cell.line.figure.value} currency={cell.statement.currency} />
                                 </motion.button>
@@ -263,9 +252,17 @@ export function RatiosView({ ratios }: { ratios: RatioResult[] }) {
           <h2>Core ratios</h2>
           <p className="view-subtitle">A focused view of profitability, liquidity, and operating strength.</p>
         </div>
-        <div className="segmented-control statement-periods" aria-label="Ratio period">
-          {periods.map((period) => <LiquidSegment active={selectedPeriod === period} group="ratio-period" key={period} onClick={() => setSelectedPeriod(period)}>{period}</LiquidSegment>)}
-        </div>
+        {periods.length > 0 && (
+          <GlassSegmentedControl
+            ariaLabel="Ratio period"
+            className="statement-periods"
+            onChange={setSelectedPeriod}
+            options={periods.map((period) => ({ value: period, label: period }))}
+            role="group"
+            size="sm"
+            value={selectedPeriod}
+          />
+        )}
       </div>
 
       {selectedRatios.length === 0 ? (
@@ -278,7 +275,7 @@ export function RatiosView({ ratios }: { ratios: RatioResult[] }) {
             <div className="category-heading"><h3>{category}</h3><span>{categoryRatios.length} ratios</span></div>
             <div className="ratio-grid">
               {categoryRatios.map((ratio) => (
-                <motion.article className="glass-panel ratio-card" key={ratio.code} initial={{ opacity: 0, y: 9, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: "spring", stiffness: 330, damping: 28, delay: Math.min(categoryRatios.indexOf(ratio) * 0.035, 0.28) }}>
+                <motion.article className="glass-panel ratio-card" key={ratio.code} initial={{ opacity: 0, y: 9, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ ...LIQUID_SPRING, delay: Math.min(categoryRatios.indexOf(ratio) * 0.03, 0.24) }}>
                   <div className="ratio-card-top">
                     <div>
                       <h4>{ratio.name}</h4>
@@ -309,9 +306,9 @@ export function RatiosView({ ratios }: { ratios: RatioResult[] }) {
   );
 }
 
-function CheckCard({ check }: { check: CheckResult }) {
+function CheckCard({ check, highlighted = false }: { check: CheckResult; highlighted?: boolean }) {
   return (
-    <article className="check-row">
+    <article className={highlighted ? "check-row highlighted" : "check-row"}>
       <div className="check-status-cell">
         <span className={check.passed ? "status-pill pass" : "status-pill fail"}>{check.passed ? "PASS" : "FAIL"}</span>
       </div>
@@ -347,19 +344,143 @@ function ExceptionTable({ exceptions }: { exceptions: AuditException[] }) {
   );
 }
 
-export function ChecksView({ run }: { run: RunSnapshot }) {
+export function ChecksView({
+  run,
+  showFailedOnly: controlledShowFailedOnly,
+  onToggleFailedOnly,
+  focusTrigger = 0,
+}: {
+  run: RunSnapshot;
+  showFailedOnly?: boolean;
+  onToggleFailedOnly?: (next: boolean) => void;
+  focusTrigger?: number;
+}) {
+  const [internalShowFailedOnly, setInternalShowFailedOnly] = useState(false);
+  const [highlightPulseKey, setHighlightPulseKey] = useState(0);
+  const [highlightingFailed, setHighlightingFailed] = useState(false);
+  const checksPanelRef = useRef<HTMLElement>(null);
+  const isControlled = controlledShowFailedOnly !== undefined && onToggleFailedOnly !== undefined;
+  const showFailedOnly = isControlled ? controlledShowFailedOnly : internalShowFailedOnly;
   const failedChecks = run.checks.filter((check) => !check.passed).length;
+  const failedLabel = failedChecks === 1 ? "1 failed check" : `${failedChecks} failed checks`;
+  const visibleChecks = showFailedOnly && failedChecks > 0
+    ? run.checks.filter((check) => !check.passed)
+    : run.checks;
+
+  function triggerFailedReveal() {
+    setHighlightPulseKey((current) => current + 1);
+    setHighlightingFailed(true);
+    window.requestAnimationFrame(() => {
+      checksPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+
+  function setFilter(next: boolean) {
+    if (isControlled) {
+      onToggleFailedOnly(next);
+    } else {
+      setInternalShowFailedOnly(next);
+    }
+    if (next && failedChecks > 0) {
+      triggerFailedReveal();
+    } else {
+      setHighlightingFailed(false);
+    }
+  }
+
+  useEffect(() => {
+    setInternalShowFailedOnly(false);
+    setHighlightingFailed(false);
+  }, [run.run.id, run.run.project_id]);
+
+  useEffect(() => {
+    if (focusTrigger === 0 || failedChecks === 0) return;
+    triggerFailedReveal();
+  }, [failedChecks, focusTrigger]);
+
+  useEffect(() => {
+    if (!highlightingFailed) return undefined;
+    const timeout = window.setTimeout(() => setHighlightingFailed(false), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [highlightPulseKey, highlightingFailed]);
+
   return (
     <section className="view-stack">
       <div className="view-heading-row">
         <div><p className="eyebrow">Integrity review</p><h2>Checks &amp; exceptions</h2></div>
-        <span className={failedChecks === 0 ? "status-pill pass" : "status-pill fail"}>
-          {failedChecks === 0 ? "All checks pass" : `${failedChecks} failed checks`}
-        </span>
+        {failedChecks === 0 ? (
+          <span className="status-pill pass">All checks passed</span>
+        ) : (
+          <motion.button
+            aria-pressed={showFailedOnly}
+            className={showFailedOnly ? "failed-checks-trigger active" : "failed-checks-trigger"}
+            onClick={() => setFilter(!showFailedOnly)}
+            type="button"
+            whileTap={TAP_SCALE}
+          >
+            <span aria-hidden="true" className="failed-checks-dot" />
+            <span>{failedLabel}</span>
+            <svg
+              aria-hidden="true"
+              className="failed-checks-trigger-chevron"
+              viewBox="0 0 12 12"
+            >
+              <path d="M2.5 4.5 6 8l3.5-3.5" />
+            </svg>
+          </motion.button>
+        )}
       </div>
-      <article className="glass-panel checks-panel">
-        <div className="panel-heading"><div><h3>Sanity checks</h3><p>Every balance checked against its source data</p></div><span className="panel-count">{run.checks.length}</span></div>
-        {run.checks.length === 0 ? <div className="empty-inline">No checks are available for this run.</div> : run.checks.map((check, index) => <motion.div key={`${check.code}-${check.message}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.2, delay: Math.min(index * 0.035, 0.24) }}><CheckCard check={check} /></motion.div>)}
+      <article className="glass-panel checks-panel" ref={checksPanelRef}>
+        <div className="panel-heading">
+          <div>
+            <h3>Sanity checks</h3>
+            <p>Every balance checked against its source data</p>
+          </div>
+          <div className="panel-heading-meta">
+            <AnimatePresence initial={false}>
+              {showFailedOnly && failedChecks > 0 && (
+                <motion.button
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="checks-filter-reset"
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  key="failed-filter-reset"
+                  onClick={() => setFilter(false)}
+                  transition={MICRO_TRANSITION}
+                  type="button"
+                  whileTap={TAP_SCALE}
+                >
+                  <span>Showing failed only</span>
+                  <span className="checks-filter-reset-sep" aria-hidden="true">·</span>
+                  <strong>Show all</strong>
+                </motion.button>
+              )}
+            </AnimatePresence>
+            <span className="panel-count">
+              {showFailedOnly && failedChecks > 0
+                ? `${visibleChecks.length} / ${run.checks.length}`
+                : run.checks.length}
+            </span>
+          </div>
+        </div>
+        {run.checks.length === 0 ? (
+          <div className="empty-inline">No checks are available for this run.</div>
+        ) : (
+          <AnimatePresence initial={false} mode="popLayout">
+            {visibleChecks.map((check, index) => (
+              <motion.div
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                initial={{ opacity: 0, y: 6 }}
+                key={`${check.code}-${check.message}-${!check.passed && highlightingFailed ? highlightPulseKey : "base"}`}
+                layout
+                transition={{ ...LIQUID_SPRING, delay: Math.min(index * 0.02, 0.14) }}
+              >
+                <CheckCard check={check} highlighted={!check.passed && highlightingFailed} />
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        )}
       </article>
       <article className="glass-panel checks-panel">
         <div className="panel-heading"><div><h3>Review notes</h3><p>Items to resolve before relying on this report</p></div><span className="panel-count">{run.audit_exceptions.length}</span></div>
@@ -373,47 +494,78 @@ interface MappingViewProps {
   mappings: MappingItem[];
   canonicalCodes: string[];
   saving: boolean;
-  onSave: (overrides: Record<string, string>) => void;
+  onSave: (allocations: Record<string, MappingAllocationInput[]>) => void;
+}
+
+function initialAllocationsFor(mapping: MappingItem): MappingAllocationInput[] {
+  if (mapping.allocations && mapping.allocations.length > 0) {
+    return mapping.allocations.map((item) => ({
+      canonical_key: item.canonical_key || item.canonical_code,
+      percentage: item.percentage,
+    }));
+  }
+  if (mapping.canonical_code !== null) {
+    return [{ canonical_key: mapping.canonical_code, percentage: "100" }];
+  }
+  return [];
+}
+
+function allocationsEqual(a: MappingAllocationInput[], b: MappingAllocationInput[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every(
+    (item, idx) => item.canonical_key === b[idx]?.canonical_key && item.percentage === b[idx]?.percentage,
+  );
 }
 
 export function MappingView({ mappings, canonicalCodes, saving, onSave }: MappingViewProps) {
   const [search, setSearch] = useState("");
   const [unmappedOnly, setUnmappedOnly] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, MappingAllocationInput[]>>({});
 
   useEffect(() => {
-    const initialDrafts: Record<string, string> = {};
-    for (const mapping of mappings) initialDrafts[mapping.source_account_name] = mapping.canonical_code ?? "";
+    const initialDrafts: Record<string, MappingAllocationInput[]> = {};
+    for (const mapping of mappings) {
+      initialDrafts[mapping.source_account_name] = initialAllocationsFor(mapping);
+    }
     setDrafts(initialDrafts);
   }, [mappings]);
 
   const filteredMappings = mappings.filter((mapping) => {
     const query = search.trim().toLocaleLowerCase();
+    const allocs = drafts[mapping.source_account_name] ?? initialAllocationsFor(mapping);
+    const allocText = allocs.map((a) => `${a.canonical_key} ${a.percentage}%`).join(" ");
     const matchesSearch = query.length === 0 ||
       mapping.source_account_name.toLocaleLowerCase().includes(query) ||
       mapping.source_account_code.toLocaleLowerCase().includes(query) ||
-      (mapping.canonical_code ?? "").toLocaleLowerCase().includes(query);
+      (mapping.canonical_code ?? "").toLocaleLowerCase().includes(query) ||
+      allocText.toLocaleLowerCase().includes(query);
     return matchesSearch && (!unmappedOnly || mapping.status === "UNMAPPED");
   });
 
-  const changedOverrides = mappings.reduce<Record<string, string>>((changed, mapping) => {
-    const draft = drafts[mapping.source_account_name] ?? mapping.canonical_code ?? "";
-    if (draft.length > 0 && draft !== mapping.canonical_code) changed[mapping.source_account_name] = draft;
-    return changed;
-  }, {});
+  const changedAllocations = mappings.reduce<Record<string, MappingAllocationInput[]>>(
+    (changed, mapping) => {
+      const base = initialAllocationsFor(mapping);
+      const draft = drafts[mapping.source_account_name] ?? base;
+      if (!allocationsEqual(draft, base)) {
+        changed[mapping.source_account_name] = draft;
+      }
+      return changed;
+    },
+    {},
+  );
 
   return (
     <section className="view-stack">
       <div className="view-heading-row mapping-heading">
-        <div><p className="eyebrow">Account classification</p><h2>Ledger mapping</h2><p className="view-subtitle">Changes are validated and recomputed by the backend engine.</p></div>
-        <motion.button className="glass-button primary-button" disabled={saving || Object.keys(changedOverrides).length === 0} onClick={() => onSave(changedOverrides)} type="button" whileTap={{ scale: 0.97 }}>
+        <div><p className="eyebrow">Account classification</p><h2>Ledger mapping</h2><p className="view-subtitle">Supports multi-target percentage splits — all math is computed deterministically by the backend engine.</p></div>
+        <motion.button className="glass-button primary-button" disabled={saving || Object.keys(changedAllocations).length === 0} onClick={() => onSave(changedAllocations)} type="button" whileTap={TAP_SCALE}>
           {saving ? <><span className="button-spinner" /> Recomputing…</> : "Save & Recompute"}
         </motion.button>
       </div>
       <article className="glass-panel mapping-panel">
         <div className="mapping-toolbar">
           <label className="search-control"><span className="search-icon" aria-hidden="true">⌕</span><input aria-label="Search ledger accounts" onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Search accounts or codes" value={search} /></label>
-          <motion.button className={unmappedOnly ? "filter-pill selected" : "filter-pill"} onClick={() => setUnmappedOnly((value) => !value)} type="button" whileTap={{ scale: 0.97 }}>
+          <motion.button className={unmappedOnly ? "filter-pill selected" : "filter-pill"} onClick={() => setUnmappedOnly((value) => !value)} type="button" whileTap={TAP_SCALE}>
             <span className="filter-dot" />Unmapped only <span className="filter-count">{mappings.filter((mapping) => mapping.status === "UNMAPPED").length}</span>
           </motion.button>
         </div>
@@ -421,26 +573,29 @@ export function MappingView({ mappings, canonicalCodes, saving, onSave }: Mappin
           <table className="data-table mapping-table">
             <thead><tr><th scope="col">Source account</th><th scope="col">Source code</th><th scope="col">Status</th><th scope="col">Canonical mapping</th><th className="numeric" scope="col">Confidence</th></tr></thead>
             <tbody>
-              {filteredMappings.map((mapping, index) => (
-                <tr key={`${mapping.source_account_name}-${mapping.source_account_code}-${index}`}>
-                  <td><strong>{mapping.source_account_name}</strong><small className="mobile-source-code">{mapping.source_account_code}</small></td>
-                  <td className="mono-cell">{mapping.source_account_code}</td>
-                  <td><span className={`status-pill mapping-${mapping.status.toLowerCase()}`}>{mapping.status}</span></td>
-                  <td><GlassSelect
-                    ariaLabel={`Canonical mapping for ${mapping.source_account_name}`}
-                    className="mapping-select"
-                    onChange={(code) => setDrafts((current) => ({ ...current, [mapping.source_account_name]: code }))}
-                    options={[
-                      ...(mapping.canonical_code === null ? [{ value: "", label: "Select canonical code" }] : []),
-                      ...canonicalCodes.map((code) => ({ value: code, label: mapping.canonical_code === code && mapping.label ? `${mapping.label} · ${code}` : code })),
-                    ]}
-                    placeholder={mapping.canonical_code === null ? "Select canonical code" : "Mapping set by engine"}
-                    searchable
-                    value={drafts[mapping.source_account_name] ?? mapping.canonical_code ?? ""}
-                  /></td>
-                  <td className="numeric tabular-nums">{mapping.confidence}</td>
-                </tr>
-              ))}
+              {filteredMappings.map((mapping, index) => {
+                const currentAllocations = drafts[mapping.source_account_name] ?? initialAllocationsFor(mapping);
+                return (
+                  <tr key={`${mapping.source_account_name}-${mapping.source_account_code}-${index}`}>
+                    <td><strong>{mapping.source_account_name}</strong><small className="mobile-source-code">{mapping.source_account_code}</small></td>
+                    <td className="mono-cell">{mapping.source_account_code}</td>
+                    <td><span className={`status-pill mapping-${mapping.status.toLowerCase()}`}>{mapping.status}</span></td>
+                    <td>
+                      <MappingMultiSelect
+                        ariaLabel={`Canonical mapping for ${mapping.source_account_name}`}
+                        canonicalCodes={canonicalCodes}
+                        disabled={saving}
+                        onApply={(next) => {
+                          setDrafts((current) => ({ ...current, [mapping.source_account_name]: next }));
+                          onSave({ [mapping.source_account_name]: next });
+                        }}
+                        value={currentAllocations}
+                      />
+                    </td>
+                    <td className="numeric tabular-nums">{mapping.confidence}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {filteredMappings.length === 0 && <div className="empty-inline">No ledger accounts match this filter.</div>}
@@ -476,13 +631,22 @@ export function AuditDrawer({ selection, onClose }: { selection: AuditSelection 
         const trace = figure.trace;
         return (
           <motion.div className="drawer-backdrop" onClick={onClose} role="presentation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.aside aria-label={`${line.label} audit inspector`} aria-modal="true" className="audit-drawer glass-panel" onClick={(event) => event.stopPropagation()} role="dialog" initial={{ opacity: 0, x: 28, filter: "blur(5px)" }} animate={{ opacity: 1, x: 0, filter: "blur(0px)" }} exit={{ opacity: 0, x: 18, filter: "blur(3px)" }} transition={{ type: "spring", stiffness: 340, damping: 31 }}>
+            <motion.aside aria-label={`${line.label} audit inspector`} aria-modal="true" className="audit-drawer glass-panel" onClick={(event) => event.stopPropagation()} role="dialog" initial={{ opacity: 0, x: 28, filter: "blur(5px)" }} animate={{ opacity: 1, x: 0, filter: "blur(0px)" }} exit={{ opacity: 0, x: 18, filter: "blur(3px)" }} transition={LIQUID_SPRING}>
               <div className="drawer-header">
                 <div><p className="eyebrow">Audit inspector · {period}</p><h2>{line.label}</h2><span className="drawer-code">{line.code}</span></div>
-                <motion.button aria-label="Close audit inspector" className="icon-button close-button" onClick={onClose} type="button" whileTap={{ scale: 0.92 }}>×</motion.button>
+                <motion.button aria-label="Close audit inspector" className="icon-button close-button" onClick={onClose} type="button" whileTap={TAP_SCALE}>×</motion.button>
               </div>
               <div className="drawer-value-block"><span>Reported figure</span><strong><FigureValue figure={figure} currency={figure.value?.currency ?? selection.currency} scale={figure.value?.scale_label ?? selection.scale} /></strong></div>
-              <section className="drawer-section"><h3>Computation trace</h3>{trace ? <><div className="trace-formula"><span>Formula</span><p>{trace.formula_label}</p></div><div className="trace-list"><span>Contributing ledgers</span>{trace.input_refs.length > 0 ? <ul>{trace.input_refs.map((reference, index) => <li key={`${reference}-${index}`}>{reference}</li>)}</ul> : <p className="drawer-empty">No ledger inputs recorded.</p>}</div>{trace.input_values.length > 0 && <div className="trace-values"><span>Trace inputs</span>{trace.input_values.map((value, index) => <div key={`${value.amount}-${index}`}><span>{value.currency} · {value.scale_label}</span><strong>{formatMoney(value, value.currency === "INR")}</strong></div>)}</div>}</> : <p className="drawer-empty">No computation trace was returned for this figure.</p>}</section>
+              <section className="drawer-section"><h3>Computation trace</h3>{trace ? <><div className="trace-formula"><span>Formula</span><p>{trace.formula_label}</p></div><div className="trace-list"><span>Contributing ledgers</span>{trace.input_refs.length > 0 ? <ul>{trace.input_refs.map((reference, index) => {
+                const splitMatch = /\s·\s(\d+(?:\.\d+)?%\s*split)$/.exec(reference);
+                const mainRef = splitMatch ? reference.slice(0, splitMatch.index) : reference;
+                return (
+                  <li className="trace-ref-item" key={`${reference}-${index}`}>
+                    <span>{mainRef}</span>
+                    {splitMatch?.[1] && <span className="allocation-split-badge">{splitMatch[1]}</span>}
+                  </li>
+                );
+              })}</ul> : <p className="drawer-empty">No ledger inputs recorded.</p>}</div>{trace.input_values.length > 0 && <div className="trace-values"><span>Trace inputs</span>{trace.input_values.map((value, index) => <div key={`${value.amount}-${index}`}><span>{value.currency} · {value.scale_label}</span><strong>{formatMoney(value, value.currency === "INR")}</strong></div>)}</div>}</> : <p className="drawer-empty">No computation trace was returned for this figure.</p>}</section>
               <section className="drawer-section"><h3>Source provenance</h3><SourceList sources={figure.source_refs} /></section>
               {figure.exceptions.length > 0 && <section className="drawer-section"><h3>Figure exceptions</h3>{figure.exceptions.map((exception, index) => <div className="drawer-exception" key={`${exception.code}-${index}`}><span className={`status-pill severity-${exception.severity.toLowerCase()}`}>{exception.severity}</span><strong>{exception.code}</strong><p>{exception.message}</p></div>)}</section>}
             </motion.aside>

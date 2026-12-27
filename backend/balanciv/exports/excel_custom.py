@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO
 from typing import Any
@@ -191,6 +192,25 @@ def _filter_statement_lines(
     return filtered, custom_filtered
 
 
+def _find_statement_line_row(
+    by_period: Mapping[str, Statement],
+    periods: tuple[str, ...],
+    config: ExportConfig,
+    key: StatementKey,
+    target_code: str,
+) -> int | None:
+    """Return 1-based Excel row number for target_code on its sheet, if rendered."""
+    if not config.include_sections.statement_enabled(key):
+        return None
+    lines, _filtered = _filter_statement_lines(
+        key=key, by_period=by_period, periods=periods, config=config
+    )
+    for row_number, line in enumerate(lines, start=5):
+        if line.code == target_code:
+            return row_number
+    return None
+
+
 def _write_cover_sheet(
     sheet: Worksheet,
     context: ExportContext,
@@ -198,14 +218,23 @@ def _write_cover_sheet(
     periods: tuple[str, ...],
     included_sheets: Sequence[str],
     filtered_statements: Sequence[str],
+    money_fmt: str,
 ) -> None:
     currency = context.statements[0].currency.value if context.statements else "INR"
     scale = context.statements[0].scale.label if context.statements else "Units"
+    generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     _add_banner(
         sheet,
         f"{context.entity_name} — Executive Export Summary",
-        "Balanciv deterministic financial export (zero LLM arithmetic, zero balancing plugs).",
-        2,
+        f"Balanciv deterministic financial export · Generated {generated_at}.",
+        3,
+    )
+    passed_checks = sum(1 for chk in context.checks if chk.passed)
+    total_checks = len(context.checks)
+    overall_status = (
+        "PASS"
+        if total_checks > 0 and passed_checks == total_checks
+        else f"{total_checks - passed_checks} check(s) require review"
     )
     rows: list[tuple[str, str]] = [
         ("Project", context.project_name),
@@ -214,6 +243,8 @@ def _write_cover_sheet(
         ("Reporting framework", context.framework.value),
         ("Currency & scale", f"{currency} · {scale}"),
         ("Selected periods", ", ".join(periods)),
+        ("Overall audit status", overall_status),
+        ("Generated at", generated_at),
         ("Included sheets", ", ".join(included_sheets)),
         (
             "Number format",
@@ -223,11 +254,12 @@ def _write_cover_sheet(
         ),
         ("Live Excel formulas", "Enabled" if config.excel_options.include_formulas else "Values"),
         ("Freeze panes", "Enabled" if config.excel_options.freeze_panes else "Disabled"),
-        ("Hide zero-value rows", "Yes" if config.hide_zero_rows else "No"),
         (
-            "Audit exceptions count",
-            str(len(context.audit_exceptions)),
+            "Print headers & footers",
+            "Enabled" if config.excel_options.include_print_headers_footers else "Disabled",
         ),
+        ("Hide zero-value rows", "Yes" if config.hide_zero_rows else "No"),
+        ("Audit exceptions count", str(len(context.audit_exceptions))),
     ]
     if filtered_statements:
         rows.append(
@@ -240,10 +272,12 @@ def _write_cover_sheet(
 
     sheet.cell(4, 1, "Field")
     sheet.cell(4, 2, "Value")
-    _style_header_row(sheet, 4, 2)
+    sheet.cell(4, 3, "Notes")
+    _style_header_row(sheet, 4, 3)
     for row_number, (label, value) in enumerate(rows, start=5):
         key_cell = sheet.cell(row_number, 1, label)
         val_cell = sheet.cell(row_number, 2, value)
+        note_cell = sheet.cell(row_number, 3, "")
         key_cell.font = Font(name="Calibri", size=10, bold=True, color=_TEXT_DARK)
         val_cell.font = Font(name="Calibri", size=10, color=_TEXT_DARK)
         val_cell.alignment = Alignment(vertical="center", wrap_text=True)
@@ -251,8 +285,74 @@ def _write_cover_sheet(
             fill = PatternFill("solid", fgColor=_ROW_ALT_FILL)
             key_cell.fill = fill
             val_cell.fill = fill
+            note_cell.fill = fill
         key_cell.border = _thin_border()
         val_cell.border = _thin_border()
+        note_cell.border = _thin_border()
+
+    latest_period = periods[-1]
+    latest_col_letter = get_column_letter(2 + len(periods))
+    pnl_by_period = _statements_by_period(context.statements, StatementType.PROFIT_AND_LOSS)
+    bs_by_period = _statements_by_period(context.statements, StatementType.BALANCE_SHEET)
+    pnl_title = (
+        "Profit & Loss"
+        if config.excel_options.professional_sheet_names
+        else _STATEMENT_TITLES["pnl"]
+    )
+    bs_title = _STATEMENT_TITLES["balance_sheet"]
+    kpi_specs: tuple[tuple[str, StatementKey, Mapping[str, Statement], str, str], ...] = (
+        ("Revenue", "pnl", pnl_by_period, pnl_title, "REVENUE"),
+        ("Gross Profit", "pnl", pnl_by_period, pnl_title, "GROSS_PROFIT"),
+        ("Net Profit", "pnl", pnl_by_period, pnl_title, "NET_PROFIT"),
+        ("Total Assets", "balance_sheet", bs_by_period, bs_title, "TOTAL_ASSETS"),
+        ("Total Liabilities", "balance_sheet", bs_by_period, bs_title, "TOTAL_LIABILITIES"),
+        ("Total Equity", "balance_sheet", bs_by_period, bs_title, "EQUITY_TOTAL"),
+    )
+    kpi_start = len(rows) + 7
+    sheet.cell(kpi_start - 1, 1, f"Key KPI Summary ({latest_period})")
+    sheet.cell(kpi_start - 1, 2, f"{latest_period} ({currency})")
+    sheet.cell(kpi_start - 1, 3, "Source")
+    _style_header_row(sheet, kpi_start - 1, 3)
+    for offset, (kpi_label, stmt_key, by_period, sheet_title, code) in enumerate(kpi_specs):
+        r = kpi_start + offset
+        statement = by_period.get(latest_period)
+        exact_val: Decimal | None = None
+        if statement is not None:
+            try:
+                fig_val = statement[code].figure.value
+                exact_val = None if fig_val is None else fig_val.amount
+            except KeyError:
+                exact_val = None
+        linked_row = _find_statement_line_row(by_period, periods, config, stmt_key, code)
+        if (
+            config.excel_options.include_formulas
+            and linked_row is not None
+            and exact_val is not None
+        ):
+            kpi_val: str | Decimal | None = (
+                f"={_quoted_sheet(sheet_title)}!{latest_col_letter}{linked_row}"
+            )
+            source_note = f"Linked to {sheet_title}"
+        else:
+            kpi_val = exact_val
+            source_note = "Exact engine value" if exact_val is not None else "Not available"
+        label_cell = sheet.cell(r, 1, kpi_label)
+        value_cell = sheet.cell(r, 2, kpi_val)
+        src_cell = sheet.cell(r, 3, source_note)
+        label_cell.font = Font(name="Calibri", size=10, bold=True, color=_TEXT_DARK)
+        value_cell.font = Font(name="Calibri", size=10, bold=True, color=_TEXT_DARK)
+        value_cell.number_format = money_fmt
+        value_cell.alignment = Alignment(horizontal="right")
+        src_cell.font = Font(name="Calibri", size=9, color=_TEXT_MUTED)
+        if r % 2 == 0:
+            alt = PatternFill("solid", fgColor=_ROW_ALT_FILL)
+            label_cell.fill = alt
+            value_cell.fill = alt
+            src_cell.fill = alt
+        label_cell.border = _thin_border()
+        value_cell.border = _thin_border()
+        src_cell.border = _thin_border()
+
     if config.excel_options.freeze_panes:
         sheet.freeze_panes = "A5"
     _fit_columns(sheet, minimum=22, maximum=74)
@@ -285,13 +385,14 @@ def _write_audit_trail_sheet(
         sheet,
         "Audit Trail & Trial Balance",
         "Source ledger provenance filtered to selected reporting periods.",
-        13,
+        14,
     )
     headers = (
         "Period",
         "Account code",
         "Account name",
         "Mapped key",
+        "Allocation %",
         "Normal balance",
         "Debit",
         "Credit",
@@ -308,62 +409,90 @@ def _write_audit_trail_sheet(
 
     framework = config.resolved_framework()
     effective_mappings = _mapping_lookup(mappings)
-    for row_number, row in enumerate(filtered_rows, start=5):
+    row_number = 5
+    for row in filtered_rows:
         mapped = effective_mappings.get((row.account_name, row.account_code))
-        if mapped is not None:
+        raw_allocs = mapped.get("allocations") if mapped is not None else None
+        alloc_entries: list[tuple[str | None, str, Decimal]] = []
+        if isinstance(raw_allocs, list) and len(raw_allocs) > 0:
+            for entry in raw_allocs:
+                if isinstance(entry, dict):
+                    code_val = entry.get("canonical_code")
+                    pct_val = str(entry.get("percentage", "100"))
+                    alloc_entries.append(
+                        (code_val if isinstance(code_val, str) else None, pct_val, Decimal(pct_val))
+                    )
+        elif mapped is not None:
             canonical_raw = mapped.get("canonical_code")
-            canonical: str | None = canonical_raw if isinstance(canonical_raw, str) else None
+            canonical_opt: str | None = canonical_raw if isinstance(canonical_raw, str) else None
+            pct_str = "100" if canonical_opt else "0"
+            alloc_entries.append((canonical_opt, pct_str, Decimal(pct_str)))
+        else:
+            auto_code, _conf, _nb = map_account_to_line(
+                row.account_name, row.account_code, framework=framework
+            )
+            pct_str = "100" if auto_code else "0"
+            alloc_entries.append((auto_code, pct_str, Decimal(pct_str)))
+
+        base_debit = None if row.debit.value is None else row.debit.value.amount
+        base_credit = None if row.credit.value is None else row.credit.value.amount
+        if mapped is not None:
             nb_raw = mapped.get("normal_balance")
             normal_balance_text = nb_raw if isinstance(nb_raw, str) else ""
             confidence_text = str(mapped.get("confidence", ""))
         else:
-            canonical, confidence, normal_balance = map_account_to_line(
+            _c, confidence, normal_balance = map_account_to_line(
                 row.account_name, row.account_code, framework=framework
             )
             normal_balance_text = normal_balance.value if normal_balance is not None else ""
             confidence_text = str(confidence)
-        debit_val = None if row.debit.value is None else row.debit.value.amount
-        credit_val = None if row.credit.value is None else row.credit.value.amount
-        sheet.cell(row_number, 1, row.period)
-        sheet.cell(row_number, 2, row.account_code)
-        sheet.cell(row_number, 3, row.account_name)
-        sheet.cell(row_number, 4, canonical or "UNMAPPED")
-        sheet.cell(row_number, 5, normal_balance_text)
-        d_cell = sheet.cell(row_number, 6, debit_val)
-        c_cell = sheet.cell(row_number, 7, credit_val)
-        d_cell.number_format = money_fmt
-        c_cell.number_format = money_fmt
-        d_cell.alignment = Alignment(horizontal="right")
-        c_cell.alignment = Alignment(horizontal="right")
 
-        if config.excel_options.include_formulas:
-            bal_value: str | Decimal | None = (
-                f'=IF(OR(F{row_number}="",G{row_number}="",E{row_number}=""),NA(),'
-                f'IF(E{row_number}="DEBIT",F{row_number}-G{row_number},G{row_number}-F{row_number}))'
+        hundred = Decimal("100")
+        for canonical, pct_text, pct_dec in alloc_entries:
+            debit_val = None if base_debit is None else (base_debit * (pct_dec / hundred))
+            credit_val = None if base_credit is None else (base_credit * (pct_dec / hundred))
+            sheet.cell(row_number, 1, row.period)
+            sheet.cell(row_number, 2, row.account_code)
+            sheet.cell(row_number, 3, row.account_name)
+            sheet.cell(row_number, 4, canonical or "UNMAPPED")
+            sheet.cell(row_number, 5, pct_text)
+            sheet.cell(row_number, 6, normal_balance_text)
+            d_cell = sheet.cell(row_number, 7, debit_val)
+            c_cell = sheet.cell(row_number, 8, credit_val)
+            d_cell.number_format = money_fmt
+            c_cell.number_format = money_fmt
+            d_cell.alignment = Alignment(horizontal="right")
+            c_cell.alignment = Alignment(horizontal="right")
+
+            if config.excel_options.include_formulas:
+                bal_value: str | Decimal | None = (
+                    f'=IF(OR(G{row_number}="",H{row_number}="",F{row_number}=""),NA(),'
+                    f'IF(F{row_number}="DEBIT",G{row_number}-H{row_number},H{row_number}-G{row_number}))'
+                )
+            elif debit_val is None or credit_val is None or not normal_balance_text:
+                bal_value = None
+            elif normal_balance_text == "DEBIT":
+                bal_value = debit_val - credit_val
+            else:
+                bal_value = credit_val - debit_val
+            b_cell = sheet.cell(row_number, 9, bal_value)
+            b_cell.number_format = money_fmt
+            b_cell.alignment = Alignment(horizontal="right")
+
+            sheet.cell(row_number, 10, row.source_ref.file_name)
+            sheet.cell(row_number, 11, row.source_ref.sheet or "")
+            sheet.cell(row_number, 12, row.source_ref.row)
+            sheet.cell(
+                row_number,
+                13,
+                "; ".join(f"{exc.code}: {exc.message}" for exc in row.exceptions),
             )
-        elif debit_val is None or credit_val is None or not normal_balance_text:
-            bal_value = None
-        elif normal_balance_text == "DEBIT":
-            bal_value = debit_val - credit_val
-        else:
-            bal_value = credit_val - debit_val
-        b_cell = sheet.cell(row_number, 8, bal_value)
-        b_cell.number_format = money_fmt
-        b_cell.alignment = Alignment(horizontal="right")
+            sheet.cell(row_number, 14, confidence_text)
+            for col in range(1, len(headers) + 1):
+                sheet.cell(row_number, col).border = _thin_border()
+            row_number += 1
 
-        sheet.cell(row_number, 9, row.source_ref.file_name)
-        sheet.cell(row_number, 10, row.source_ref.sheet or "")
-        sheet.cell(row_number, 11, row.source_ref.row)
-        sheet.cell(
-            row_number,
-            12,
-            "; ".join(f"{exc.code}: {exc.message}" for exc in row.exceptions),
-        )
-        sheet.cell(row_number, 13, confidence_text)
-        for col in range(1, len(headers) + 1):
-            sheet.cell(row_number, col).border = _thin_border()
-
-    last_row = max(4, len(filtered_rows) + 4)
+    last_row = max(4, row_number - 1)
     if config.excel_options.freeze_panes:
         sheet.freeze_panes = "A5"
     sheet.auto_filter.ref = f"A4:{get_column_letter(len(headers))}{last_row}"
@@ -412,10 +541,20 @@ def _write_statement_sheet(
             name="Calibri", size=10, bold=line.is_subtotal, color=_TEXT_DARK
         )
         if line.is_subtotal:
+            subtotal_border = Border(
+                top=Side(style="thin", color="525252"),
+                bottom=Side(style="double", color="111111"),
+            )
             for col in range(1, len(headers) + 1):
-                sheet.cell(row_number, col).fill = PatternFill("solid", fgColor=_SUBTOTAL_FILL)
-        for col in range(1, len(headers) + 1):
-            sheet.cell(row_number, col).border = _thin_border()
+                cell_item = sheet.cell(row_number, col)
+                cell_item.fill = PatternFill("solid", fgColor=_SUBTOTAL_FILL)
+                cell_item.border = subtotal_border
+        else:
+            for col in range(1, len(headers) + 1):
+                cell_item = sheet.cell(row_number, col)
+                if row_number % 2 == 0:
+                    cell_item.fill = PatternFill("solid", fgColor=_ROW_ALT_FILL)
+                cell_item.border = _thin_border()
 
         for col_idx, period in enumerate(periods, start=3):
             statement = by_period.get(period)
@@ -436,7 +575,7 @@ def _write_statement_sheet(
                     tb = _quoted_sheet("Audit Trail")
                     p_range = f"{tb}!$A$5:$A${audit_trail_last_row}"
                     m_range = f"{tb}!$D$5:$D${audit_trail_last_row}"
-                    b_range = f"{tb}!$H$5:$H${audit_trail_last_row}"
+                    b_range = f"{tb}!$I$5:$I${audit_trail_last_row}"
                     cell_value = (
                         f"=IF(COUNTIFS({p_range},{col_letter}$4,"
                         f"{m_range},$A{row_number})=0,NA(),"
@@ -722,7 +861,11 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
         typed_key: StatementKey = key
         if not sections.statement_enabled(typed_key):
             continue
-        title = _STATEMENT_TITLES[typed_key]
+        title = (
+            "Profit & Loss"
+            if typed_key == "pnl" and config.excel_options.professional_sheet_names
+            else _STATEMENT_TITLES[typed_key]
+        )
         by_period = _statements_by_period(context.statements, STATEMENT_KEY_TO_TYPE[typed_key])
         lines, custom_filtered = _filter_statement_lines(
             key=typed_key,
@@ -749,8 +892,13 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
         )
 
     if sections.ratios:
-        ratios_sheet = workbook.create_sheet("Ratios")
-        included_sheets.append("Ratios")
+        ratios_title = (
+            "Financial Ratios"
+            if config.excel_options.professional_sheet_names
+            else "Ratios"
+        )
+        ratios_sheet = workbook.create_sheet(ratios_title)
+        included_sheets.append(ratios_title)
         _write_ratios_sheet(
             ratios_sheet,
             context.ratios,
@@ -769,7 +917,7 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
             freeze_panes=config.excel_options.freeze_panes,
         )
 
-    if sections.exceptions:
+    if sections.exceptions and not config.excel_options.professional_sheet_names:
         exceptions_sheet = workbook.create_sheet("Audit Exceptions")
         included_sheets.append("Audit Exceptions")
         _write_exceptions_sheet(
@@ -778,7 +926,7 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
             freeze_panes=config.excel_options.freeze_panes,
         )
 
-    if sections.ledger_mapping:
+    if sections.ledger_mapping and not config.excel_options.professional_sheet_names:
         mapping_sheet = workbook.create_sheet("Ledger Mapping")
         included_sheets.append("Ledger Mapping")
         _write_mapping_sheet(
@@ -795,6 +943,7 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
             periods,
             included_sheets,
             filtered_statements,
+            money_fmt,
         )
 
     # Place Audit Trail after core financial sheets for executive readability.
@@ -804,14 +953,41 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
         if target_offset > 0:
             workbook.move_sheet(audit_sheet, offset=target_offset)
 
+    # Apply institutional print headers/footers, landscape fit-to-width, and subtle tab accents.
+    _tab_colors = {
+        "Executive Summary": "171717",
+        "P&L": "262626",
+        "Profit & Loss": "262626",
+        "Balance Sheet": "404040",
+        "Cash Flow": "525252",
+        "Ratios": "666666",
+        "Financial Ratios": "666666",
+        "Sanity Checks": "3F3F3F",
+        "Audit Exceptions": "4A4A4A",
+        "Ledger Mapping": "2E2E2E",
+        "Audit Trail": "1F1F1F",
+    }
+    period_label = ", ".join(periods)
     for sheet in workbook.worksheets:
         sheet.sheet_view.showGridLines = False
+        sheet.sheet_properties.tabColor = _tab_colors.get(sheet.title, "262626")
         if sheet.sheet_properties.pageSetUpPr is None:
             sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
         else:
             sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
         sheet.page_setup.fitToWidth = 1
         sheet.page_setup.fitToHeight = 0
+        if config.excel_options.include_print_headers_footers:
+            if sheet.oddHeader is not None:
+                sheet.oddHeader.left.text = context.entity_name
+                sheet.oddHeader.center.text = sheet.title
+                sheet.oddHeader.right.text = f"{context.framework.value} · {period_label}"
+            if sheet.oddFooter is not None:
+                sheet.oddFooter.left.text = "Confidential · Generated by Balanciv"
+                sheet.oddFooter.center.text = "Page &P of &N"
+                sheet.oddFooter.right.text = "&D"
+            sheet.print_title_rows = "1:4"
 
     buffer = BytesIO()
     workbook.save(buffer)

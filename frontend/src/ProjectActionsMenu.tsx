@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
+import { LIQUID_EASE, LIQUID_SPRING, TAP_SCALE } from "./motion";
 
 interface ProjectActionsMenuProps {
   projectName: string;
@@ -17,8 +18,8 @@ interface MenuPosition {
   placement: "bottom" | "top";
 }
 
-const MENU_WIDTH = 168;
-const MENU_ESTIMATED_HEIGHT = 92;
+const MENU_WIDTH = 176;
+const MENU_ESTIMATED_HEIGHT = 108;
 const VIEWPORT_MARGIN = 12;
 const MENU_GAP = 6;
 
@@ -34,6 +35,8 @@ export function ProjectActionsMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const editItemRef = useRef<HTMLButtonElement>(null);
   const deleteItemRef = useRef<HTMLButtonElement>(null);
+  const instanceId = useId();
+  const [hoveredItem, setHoveredItem] = useState<"edit" | "delete" | null>(null);
   const [position, setPosition] = useState<MenuPosition>({
     left: 0,
     top: 0,
@@ -65,7 +68,10 @@ export function ProjectActionsMenu({
   }, [onClose]);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen) {
+      setHoveredItem(null);
+      return undefined;
+    }
     updatePosition();
 
     const handlePointerDown = (event: PointerEvent) => {
@@ -133,7 +139,7 @@ export function ProjectActionsMenu({
         onClick={handleTriggerClick}
         ref={triggerRef}
         type="button"
-        whileTap={{ scale: 0.92 }}
+        whileTap={TAP_SCALE}
       >
         <svg aria-hidden="true" viewBox="0 0 16 16">
           <circle cx="3.5" cy="8" r="1.2" />
@@ -150,15 +156,17 @@ export function ProjectActionsMenu({
               className="project-menu-popover"
               exit={{
                 opacity: 0,
-                scale: 0.95,
+                scale: 0.97,
                 y: position.placement === "bottom" ? -4 : 4,
+                transition: { duration: 0.14, ease: LIQUID_EASE },
               }}
               initial={{
                 opacity: 0,
-                scale: 0.92,
+                scale: 0.96,
                 y: position.placement === "bottom" ? -6 : 6,
               }}
               onKeyDown={handleMenuKeyDown}
+              onMouseLeave={() => setHoveredItem(null)}
               ref={menuRef}
               role="menu"
               style={{
@@ -167,19 +175,32 @@ export function ProjectActionsMenu({
                 transformOrigin: position.placement === "bottom" ? "top right" : "bottom right",
                 width: MENU_WIDTH,
               }}
-              transition={{ type: "spring", stiffness: 480, damping: 32, mass: 0.65 }}
+              transition={LIQUID_SPRING}
             >
               <motion.button
-                className="project-menu-item"
+                animate={{ opacity: 1, y: 0 }}
+                className={hoveredItem === "edit" ? "project-menu-item active" : "project-menu-item"}
+                initial={{ opacity: 0, y: 4 }}
                 onClick={() => {
                   onClose();
                   onEdit();
                 }}
+                onFocus={() => setHoveredItem("edit")}
+                onMouseEnter={() => setHoveredItem("edit")}
                 ref={editItemRef}
                 role="menuitem"
+                transition={{ duration: 0.16, ease: LIQUID_EASE }}
                 type="button"
-                whileTap={{ scale: 0.98 }}
+                whileTap={{ scale: 0.985 }}
               >
+                {hoveredItem === "edit" && (
+                  <motion.span
+                    aria-hidden="true"
+                    className="project-menu-hover-pill"
+                    layoutId={`project-menu-hover-${instanceId}`}
+                    transition={LIQUID_SPRING}
+                  />
+                )}
                 <svg aria-hidden="true" viewBox="0 0 16 16">
                   <path d="m3 11.8-.7 2.1 2.1-.7 8-8a1.5 1.5 0 0 0-2.1-2.1l-8 8Z" />
                   <path d="m9.3 4.2 2.5 2.5" />
@@ -188,16 +209,33 @@ export function ProjectActionsMenu({
               </motion.button>
               <div className="project-menu-divider" role="separator" />
               <motion.button
-                className="project-menu-item destructive"
+                animate={{ opacity: 1, y: 0 }}
+                className={
+                  hoveredItem === "delete"
+                    ? "project-menu-item destructive active"
+                    : "project-menu-item destructive"
+                }
+                initial={{ opacity: 0, y: 4 }}
                 onClick={() => {
                   onClose();
                   onDelete();
                 }}
+                onFocus={() => setHoveredItem("delete")}
+                onMouseEnter={() => setHoveredItem("delete")}
                 ref={deleteItemRef}
                 role="menuitem"
+                transition={{ duration: 0.16, ease: LIQUID_EASE, delay: 0.018 }}
                 type="button"
-                whileTap={{ scale: 0.98 }}
+                whileTap={{ scale: 0.985 }}
               >
+                {hoveredItem === "delete" && (
+                  <motion.span
+                    aria-hidden="true"
+                    className="project-menu-hover-pill destructive"
+                    layoutId={`project-menu-hover-${instanceId}`}
+                    transition={LIQUID_SPRING}
+                  />
+                )}
                 <svg aria-hidden="true" viewBox="0 0 16 16">
                   <path d="M2.5 4.5h11M6 4.5V2.8h4v1.7m2.2 0-.6 8.5H4.4l-.6-8.5M6.3 7v3.8m3.4-3.8v3.8" />
                 </svg>

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from balanciv.engine.checks import run_checks
+from balanciv.engine.mapping import MappingAllocation
 from balanciv.engine.model import (
     AccountingFramework,
     AuditException,
@@ -22,22 +23,29 @@ def build_statements(
     *,
     framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III,
     period: str,
+    allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
 ) -> tuple[Statement, Statement, Statement, list[CheckResult], list[AuditException]]:
     """Build all three statements for ``period`` and run deterministic checks."""
-    pnl, pnl_exceptions = build_pnl(rows, framework=framework, period=period)
+    pnl, pnl_exceptions = build_pnl(
+        rows, framework=framework, period=period, allocations=allocations
+    )
     bs, bs_exceptions = build_balance_sheet(
         rows,
         framework=framework,
         period=period,
         current_period_pat=pnl["NET_PROFIT"],
+        allocations=allocations,
     )
     cf, cf_exceptions = build_cash_flow(
         rows,
         framework=framework,
         period=period,
         current_period_pat=pnl["NET_PROFIT"],
+        allocations=allocations,
     )
-    check_results = run_checks(rows, pnl=pnl, bs=bs, cf=cf, framework=framework)
+    check_results = run_checks(
+        rows, pnl=pnl, bs=bs, cf=cf, framework=framework, allocations=allocations
+    )
 
     all_exceptions: list[AuditException] = []
     candidates = (

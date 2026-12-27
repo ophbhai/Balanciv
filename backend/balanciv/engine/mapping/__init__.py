@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
 from balanciv.engine.model import (
     EXCEPTION_CODES,
@@ -16,6 +17,7 @@ from balanciv.engine.model import (
     NormalBalance,
     StatementLine,
 )
+from balanciv.engine.money import Money
 
 CANONICAL_LINE_ITEMS: tuple[str, ...] = (
     "REVENUE",
@@ -286,19 +288,193 @@ def map_account_to_line(
     return match.canonical, match.confidence, match.normal_balance
 
 
+@dataclass(frozen=True, slots=True)
+class MappingAllocation:
+    """One canonical target and exact percentage allocation for a source account."""
+
+    canonical_code: str
+    percentage: Decimal
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.canonical_code, str) or not self.canonical_code.strip():
+            raise ValueError("MappingAllocation.canonical_code must be a non-empty string.")
+        if isinstance(self.percentage, bool) or not isinstance(self.percentage, Decimal):
+            raise TypeError("MappingAllocation.percentage must be a decimal.Decimal.")
+        if not self.percentage.is_finite() or self.percentage < Decimal("0"):
+            raise ValueError("MappingAllocation.percentage must be a finite non-negative Decimal.")
+
+
+def format_allocation_pct(percentage: Decimal) -> str:
+    """Format a Decimal percentage cleanly without trailing zeros (e.g. '60', '33.33')."""
+    text = format(percentage.normalize(), "f")
+    if text in {"-0", "0"}:
+        return "0"
+    return text
+
+
+def _normal_balance_for_code(code: str) -> NormalBalance:
+    for rule in _RULES_BY_CODE.values():
+        if rule.canonical == code:
+            return rule.normal_balance
+    for rule in _RULES_BY_NAME.values():
+        if rule.canonical == code:
+            return rule.normal_balance
+    return NormalBalance.DEBIT
+
+
+def _split_money_amounts(
+    amount: Money,
+    allocations: Sequence[MappingAllocation],
+) -> tuple[Money, ...]:
+    """Split a Money amount across allocations using exact Decimal math.
+
+    When percentages sum to exact 100%, the final active leg receives the exact
+    remainder (identity algebra, zero rounding drift, zero balancing plug).
+    When percentages do not sum to 100%, each leg is computed directly as
+    ``amount * (percentage / 100)`` with no adjustment.
+    """
+    if not allocations:
+        return ()
+    total_pct = sum((item.percentage for item in allocations), Decimal("0"))
+    hundred = Decimal("100")
+    if total_pct == hundred and len(allocations) > 1:
+        results: list[Money] = []
+        running = Decimal("0")
+        last_nonzero_idx = max(
+            (idx for idx, item in enumerate(allocations) if item.percentage > Decimal("0")),
+            default=len(allocations) - 1,
+        )
+        for idx, item in enumerate(allocations):
+            if idx == last_nonzero_idx:
+                results.append(Money(amount.amount - running, amount.currency, amount.scale))
+            else:
+                share = amount.amount * (item.percentage / hundred)
+                running += share
+                results.append(Money(share, amount.currency, amount.scale))
+        return tuple(results)
+    return tuple(
+        Money(amount.amount * (item.percentage / hundred), amount.currency, amount.scale)
+        for item in allocations
+    )
+
+
 def map_ledger_rows(
     rows: Sequence[LedgerRow],
     *,
     framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III,
+    allocations: Mapping[str, Sequence[MappingAllocation]] | None = None,
 ) -> tuple[list[StatementLine], list[AuditException]]:
-    """Map rows to canonical lines and return an exception for every unknown account."""
+    """Map rows to canonical lines, applying optional multi-target percentage splits."""
     mapped: list[StatementLine] = []
     exceptions: list[AuditException] = []
     for row in rows:
-        canonical, _confidence, normal_balance = map_account_to_line(
+        explicit = allocations.get(row.account_name) if allocations is not None else None
+        if explicit is not None:
+            active_allocs = tuple(item for item in explicit if item.percentage > Decimal("0"))
+            if not active_allocs:
+                exceptions.append(
+                    AuditException(
+                        code="UNMAPPED_ACCOUNT",
+                        severity=EXCEPTION_CODES["UNMAPPED_ACCOUNT"],
+                        message=(
+                            f"Account {row.account_name!r} ({row.account_code}) is unmapped "
+                            "(0% allocated); review the account mapping."
+                        ),
+                        source_ref=row.source_ref,
+                    )
+                )
+                continue
+            debit = row.debit.value
+            credit = row.credit.value
+            sources = (row.source_ref,)
+            is_split = len(active_allocs) > 1 or active_allocs[0].percentage != Decimal("100")
+            split_debits = (
+                _split_money_amounts(debit, active_allocs) if debit is not None else None
+            )
+            split_credits = (
+                _split_money_amounts(credit, active_allocs) if credit is not None else None
+            )
+            for idx, alloc in enumerate(active_allocs):
+                canonical = alloc.canonical_code
+                normal_balance = _normal_balance_for_code(canonical)
+                pct_label = format_allocation_pct(alloc.percentage)
+                suffix = f" · {pct_label}% split" if is_split else ""
+                formula_suffix = f" [{pct_label}% allocation]" if is_split else ""
+                alloc_debit = split_debits[idx] if split_debits is not None else None
+                alloc_credit = split_credits[idx] if split_credits is not None else None
+                if alloc_debit is None or alloc_credit is None:
+                    available_values = tuple(
+                        value for value in (alloc_debit, alloc_credit) if value is not None
+                    )
+                    figure = Figure(
+                        value=None,
+                        trace=ComputationTrace(
+                            formula_label=(
+                                f"Not computed: {row.account_name} has a missing debit or "
+                                f"credit value{formula_suffix}"
+                            ),
+                            input_refs=(f"{row.source_ref.location}{suffix}",),
+                            input_values=available_values,
+                        ),
+                        source_refs=sources,
+                        exceptions=row.exceptions,
+                        input_refs=("debit", "credit"),
+                    )
+                elif alloc_debit.currency is not alloc_credit.currency:
+                    exception = AuditException(
+                        code="CURRENCY_MISMATCH",
+                        severity=EXCEPTION_CODES["CURRENCY_MISMATCH"],
+                        message=f"Debit and credit currencies differ for {row.account_name!r}.",
+                        source_ref=row.source_ref,
+                    )
+                    figure = Figure(
+                        value=None,
+                        trace=ComputationTrace(
+                            formula_label="Not computed: debit and credit currencies differ",
+                            input_refs=(f"{row.source_ref.location}{suffix}",),
+                            input_values=(alloc_debit, alloc_credit),
+                        ),
+                        source_refs=sources,
+                        exceptions=(exception,),
+                    )
+                else:
+                    value = (
+                        alloc_debit - alloc_credit
+                        if normal_balance is NormalBalance.DEBIT
+                        else alloc_credit - alloc_debit
+                    )
+                    trace = ComputationTrace(
+                        formula_label=(
+                            f"{normal_balance.value.lower()}-normal balance of "
+                            f"{row.account_name} ({row.account_code}){formula_suffix}"
+                        ),
+                        input_refs=(
+                            f"{row.source_ref.location} debit{suffix}",
+                            f"{row.source_ref.location} credit{suffix}",
+                        ),
+                        input_values=(alloc_debit, alloc_credit),
+                    )
+                    figure = Figure(
+                        value=value,
+                        trace=trace,
+                        source_refs=sources,
+                        exceptions=row.exceptions,
+                        input_refs=(row.account_code,),
+                    )
+                mapped.append(
+                    StatementLine(
+                        code=canonical,
+                        label=AccountingFrameworkMaps.get_label(framework, canonical),
+                        figure=figure,
+                        input_codes=(row.account_code,),
+                    )
+                )
+            continue
+
+        opt_canonical, _confidence, opt_normal_balance = map_account_to_line(
             row.account_name, row.account_code, framework=framework
         )
-        if canonical is None or normal_balance is None:
+        if opt_canonical is None or opt_normal_balance is None:
             exceptions.append(
                 AuditException(
                     code="UNMAPPED_ACCOUNT",
@@ -349,10 +525,14 @@ def map_ledger_rows(
                     exceptions=(exception,),
                 )
             else:
-                value = debit - credit if normal_balance is NormalBalance.DEBIT else credit - debit
+                value = (
+                    debit - credit
+                    if opt_normal_balance is NormalBalance.DEBIT
+                    else credit - debit
+                )
                 trace = ComputationTrace(
                     formula_label=(
-                        f"{normal_balance.value.lower()}-normal balance of "
+                        f"{opt_normal_balance.value.lower()}-normal balance of "
                         f"{row.account_name} ({row.account_code})"
                     ),
                     input_refs=(
@@ -370,8 +550,8 @@ def map_ledger_rows(
                 )
         mapped.append(
             StatementLine(
-                code=canonical,
-                label=AccountingFrameworkMaps.get_label(framework, canonical),
+                code=opt_canonical,
+                label=AccountingFrameworkMaps.get_label(framework, opt_canonical),
                 figure=figure,
                 input_codes=(row.account_code,),
             )
@@ -385,7 +565,9 @@ __all__ = [
     "AccountingFrameworkMaps",
     "IND_AS_SCH_III_LABELS",
     "IFRS_LABELS",
+    "MappingAllocation",
     "US_GAAP_LABELS",
+    "format_allocation_pct",
     "map_account_to_line",
     "map_ledger_rows",
 ]

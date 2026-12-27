@@ -2,17 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ApiError,
+  exportRunBundle,
   exportRunExcel,
   exportRunPowerBI,
 } from "./api";
 import type {
-  ExcelOptions,
   ExportConfig,
   ExportFramework,
   ExportTarget,
   Framework,
-  NumberFormatStyle,
-  PowerBIOptions,
   PowerBITable,
   Project,
   RatioResult,
@@ -20,7 +18,9 @@ import type {
   Statement,
   StatementKey,
 } from "./api";
+import { GlassSegmentedControl } from "./GlassSegmentedControl";
 import { GlassSelect } from "./GlassSelect";
+import { LIQUID_SPRING, MICRO_TRANSITION, TAP_SCALE } from "./motion";
 
 export interface ExportCompletionSummary {
   target: ExportTarget;
@@ -37,6 +37,12 @@ interface ExportStudioModalProps {
   onClose: () => void;
   onComplete: (summary: ExportCompletionSummary) => void;
 }
+
+type ActivePanel = "excel" | "powerbi";
+type ViewTab = "all" | "reports" | "native";
+type ExcelPresetId = "full_audit" | "investor_deck" | "bank_credit" | "audit_attention";
+type PowerBIPresetId = "bi_star_schema" | "exec_dashboard" | "audit_variance_bi";
+type PresetId = ExcelPresetId | PowerBIPresetId | "complete_bundle";
 
 interface StatementLineOption {
   code: string;
@@ -56,24 +62,74 @@ interface SuggestionItem {
   preset: PresetId;
 }
 
-type PresetId = "full_audit" | "investor_deck" | "bank_credit" | "bi_star_schema" | "audit_attention";
+interface SharedReportState {
+  framework: ExportFramework;
+  periods: string[];
+  includePnl: boolean;
+  includeBalanceSheet: boolean;
+  includeCashFlow: boolean;
+  includeRatios: boolean;
+  includeChecks: boolean;
+  includeAuditTrail: boolean;
+  selectedLines: Record<StatementKey, string[]>;
+  selectedRatios: string[];
+  hideZeroRows: boolean;
+}
+
+interface ExcelPanelConfig extends SharedReportState {
+  includeExecutiveSummary: boolean;
+  useLiveFormulas: boolean;
+  numberFormatStyle: "indian" | "international";
+  includePrintHeadersFooters: boolean;
+  freezePanes: boolean;
+}
+
+interface PowerBiPanelConfig extends SharedReportState {
+  includeStarSchemaDims: boolean;
+  includeDaxMeasures: boolean;
+  includePowerQueryScript: boolean;
+  includeRelationshipsManifest: boolean;
+}
+
+const EXCEL_STORAGE_KEY = "balanciv.export-studio.excel.v1";
+const POWERBI_STORAGE_KEY = "balanciv.export-studio.powerbi.v1";
 
 const STATEMENT_META: Array<{
   key: StatementKey;
   type: Statement["statement_type"];
   label: string;
+  shortLabel: string;
+  excelTabName: string;
+  pbiTableName: PowerBITable;
+  description: string;
 }> = [
-  { key: "pnl", type: "PROFIT_AND_LOSS", label: "Profit & Loss" },
-  { key: "balance_sheet", type: "BALANCE_SHEET", label: "Balance Sheet" },
-  { key: "cash_flow", type: "CASH_FLOW", label: "Cash Flow" },
-];
-
-const POWERBI_TABLE_META: Array<{ key: PowerBITable; label: string; description: string }> = [
-  { key: "fact_statements", label: "fact_statements", description: "Filtered statement lines & exact Decimal amounts" },
-  { key: "fact_ratios", label: "fact_ratios", description: "Selected ratios with numerator & denominator" },
-  { key: "dim_accounts", label: "dim_accounts", description: "Canonical keys, framework labels & sections" },
-  { key: "dim_periods", label: "dim_periods", description: "Reporting periods in chronological order" },
-  { key: "fact_audit_trail", label: "fact_audit_trail", description: "Source file, row, ledger & mapped key" },
+  {
+    key: "pnl",
+    type: "PROFIT_AND_LOSS",
+    label: "Profit & Loss (P&L)",
+    shortLabel: "Profit & Loss",
+    excelTabName: "Profit & Loss",
+    pbiTableName: "fact_pnl",
+    description: "Revenue, direct costs, operating expenses, and net profit",
+  },
+  {
+    key: "balance_sheet",
+    type: "BALANCE_SHEET",
+    label: "Balance Sheet",
+    shortLabel: "Balance Sheet",
+    excelTabName: "Balance Sheet",
+    pbiTableName: "fact_balance_sheet",
+    description: "Assets, liabilities, and equity position by period",
+  },
+  {
+    key: "cash_flow",
+    type: "CASH_FLOW",
+    label: "Cash Flow Statement",
+    shortLabel: "Cash Flow",
+    excelTabName: "Cash Flow",
+    pbiTableName: "fact_cash_flow",
+    description: "Operating, investing, and financing cash movements",
+  },
 ];
 
 const FRAMEWORK_OPTIONS: Array<{ value: ExportFramework; label: string }> = [
@@ -82,11 +138,10 @@ const FRAMEWORK_OPTIONS: Array<{ value: ExportFramework; label: string }> = [
   { value: "IFRS", label: "IFRS" },
 ];
 
-const GOVERNANCE_META = [
-  { key: "sanity_checks" as const, label: "Sanity Checks", description: "TB balance, BS tally, and cash tie-out checks" },
-  { key: "exceptions" as const, label: "Audit Exceptions", description: "Missing values, imbalances, and unmapped flags" },
-  { key: "ledger_mapping" as const, label: "Ledger Mapping", description: "Source account to canonical line mapping table" },
-  { key: "audit_trail" as const, label: "Source Audit Trail", description: "Row-level provenance and debit/credit balances" },
+const TARGET_OPTIONS: Array<{ key: ExportTarget; label: string }> = [
+  { key: "excel", label: "Excel (.xlsx)" },
+  { key: "powerbi", label: "Power BI (.zip)" },
+  { key: "both", label: "Both (Excel + Power BI)" },
 ];
 
 function toExportFramework(framework: Framework): ExportFramework {
@@ -101,6 +156,229 @@ function extractErrorMessage(error: unknown): string {
   if (error instanceof ApiError) return `${error.message} (${error.status})`;
   if (error instanceof Error) return error.message;
   return "Could not generate export. Please verify your selection and try again.";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readStoredConfig(key: string): Record<string, unknown> | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function sanitizeFramework(value: unknown, fallback: ExportFramework): ExportFramework {
+  if (value === "IND_AS" || value === "US_GAAP" || value === "IFRS") return value;
+  return fallback;
+}
+
+function sanitizePeriods(value: unknown, available: string[]): string[] {
+  if (!Array.isArray(value)) return available;
+  const allowed = new Set(available);
+  const kept = value.filter((item): item is string => typeof item === "string" && allowed.has(item));
+  return kept.length > 0 ? [...new Set(kept)] : available;
+}
+
+function sanitizeCodeList(value: unknown, available: string[]): string[] {
+  if (!Array.isArray(value)) return available;
+  const allowed = new Set(available);
+  return [...new Set(value.filter((item): item is string => typeof item === "string" && allowed.has(item)))];
+}
+
+function buildInitialExcelConfig(
+  run: RunSnapshot,
+  availablePeriods: string[],
+  statementCatalog: Record<StatementKey, StatementLineOption[]>,
+  ratioCatalog: RatioOption[],
+): ExcelPanelConfig {
+  const defaultFramework = toExportFramework(run.framework);
+  const defaultFormat: "indian" | "international" =
+    run.statements[0]?.currency === "INR" ? "indian" : "international";
+  const allPnl = statementCatalog.pnl.map((line) => line.code);
+  const allBs = statementCatalog.balance_sheet.map((line) => line.code);
+  const allCf = statementCatalog.cash_flow.map((line) => line.code);
+  const allRatios = ratioCatalog.map((ratio) => ratio.code);
+  const stored = readStoredConfig(EXCEL_STORAGE_KEY);
+  const storedLines = stored && isRecord(stored.selectedLines) ? stored.selectedLines : null;
+
+  return {
+    framework: sanitizeFramework(stored?.framework, defaultFramework),
+    periods: sanitizePeriods(stored?.periods, availablePeriods),
+    includePnl: sanitizeBoolean(stored?.includePnl, true),
+    includeBalanceSheet: sanitizeBoolean(stored?.includeBalanceSheet, true),
+    includeCashFlow: sanitizeBoolean(stored?.includeCashFlow, true),
+    includeRatios: sanitizeBoolean(stored?.includeRatios, true),
+    includeChecks: sanitizeBoolean(stored?.includeChecks, true),
+    includeAuditTrail: sanitizeBoolean(stored?.includeAuditTrail, true),
+    includeExecutiveSummary: sanitizeBoolean(stored?.includeExecutiveSummary, true),
+    useLiveFormulas: sanitizeBoolean(stored?.useLiveFormulas, true),
+    numberFormatStyle:
+      stored?.numberFormatStyle === "indian" || stored?.numberFormatStyle === "international"
+        ? stored.numberFormatStyle
+        : defaultFormat,
+    includePrintHeadersFooters: sanitizeBoolean(stored?.includePrintHeadersFooters, true),
+    freezePanes: sanitizeBoolean(stored?.freezePanes, true),
+    selectedLines: {
+      pnl: storedLines ? sanitizeCodeList(storedLines.pnl, allPnl) : allPnl,
+      balance_sheet: storedLines ? sanitizeCodeList(storedLines.balance_sheet, allBs) : allBs,
+      cash_flow: storedLines ? sanitizeCodeList(storedLines.cash_flow, allCf) : allCf,
+    },
+    selectedRatios: stored ? sanitizeCodeList(stored.selectedRatios, allRatios) : allRatios,
+    hideZeroRows: sanitizeBoolean(stored?.hideZeroRows, false),
+  };
+}
+
+function buildInitialPowerBiConfig(
+  run: RunSnapshot,
+  availablePeriods: string[],
+  statementCatalog: Record<StatementKey, StatementLineOption[]>,
+  ratioCatalog: RatioOption[],
+): PowerBiPanelConfig {
+  const defaultFramework = toExportFramework(run.framework);
+  const allPnl = statementCatalog.pnl.map((line) => line.code);
+  const allBs = statementCatalog.balance_sheet.map((line) => line.code);
+  const allCf = statementCatalog.cash_flow.map((line) => line.code);
+  const allRatios = ratioCatalog.map((ratio) => ratio.code);
+  const stored = readStoredConfig(POWERBI_STORAGE_KEY);
+  const storedLines = stored && isRecord(stored.selectedLines) ? stored.selectedLines : null;
+
+  return {
+    framework: sanitizeFramework(stored?.framework, defaultFramework),
+    periods: sanitizePeriods(stored?.periods, availablePeriods),
+    includePnl: sanitizeBoolean(stored?.includePnl, true),
+    includeBalanceSheet: sanitizeBoolean(stored?.includeBalanceSheet, true),
+    includeCashFlow: sanitizeBoolean(stored?.includeCashFlow, true),
+    includeRatios: sanitizeBoolean(stored?.includeRatios, true),
+    includeChecks: sanitizeBoolean(stored?.includeChecks, true),
+    includeAuditTrail: sanitizeBoolean(stored?.includeAuditTrail, true),
+    includeStarSchemaDims: sanitizeBoolean(stored?.includeStarSchemaDims, true),
+    includeDaxMeasures: sanitizeBoolean(stored?.includeDaxMeasures, true),
+    includePowerQueryScript: sanitizeBoolean(stored?.includePowerQueryScript, true),
+    includeRelationshipsManifest: sanitizeBoolean(stored?.includeRelationshipsManifest, true),
+    selectedLines: {
+      pnl: storedLines ? sanitizeCodeList(storedLines.pnl, allPnl) : allPnl,
+      balance_sheet: storedLines ? sanitizeCodeList(storedLines.balance_sheet, allBs) : allBs,
+      cash_flow: storedLines ? sanitizeCodeList(storedLines.cash_flow, allCf) : allCf,
+    },
+    selectedRatios: stored ? sanitizeCodeList(stored.selectedRatios, allRatios) : allRatios,
+    hideZeroRows: sanitizeBoolean(stored?.hideZeroRows, false),
+  };
+}
+
+function getStatementEnabled(config: SharedReportState, key: StatementKey): boolean {
+  if (key === "pnl") return config.includePnl;
+  if (key === "balance_sheet") return config.includeBalanceSheet;
+  return config.includeCashFlow;
+}
+
+function setStatementEnabledFlag<T extends SharedReportState>(
+  config: T,
+  key: StatementKey,
+  value: boolean,
+): T {
+  if (key === "pnl") return { ...config, includePnl: value };
+  if (key === "balance_sheet") return { ...config, includeBalanceSheet: value };
+  return { ...config, includeCashFlow: value };
+}
+
+function listExcelTabs(config: ExcelPanelConfig): string[] {
+  const tabs: string[] = [];
+  if (config.includeExecutiveSummary) tabs.push("Executive Summary");
+  if (config.includePnl) tabs.push("Profit & Loss");
+  if (config.includeBalanceSheet) tabs.push("Balance Sheet");
+  if (config.includeCashFlow) tabs.push("Cash Flow");
+  if (config.includeRatios && config.selectedRatios.length > 0) tabs.push("Financial Ratios");
+  if (config.includeChecks) tabs.push("Sanity Checks");
+  if (config.includeAuditTrail) tabs.push("Audit Trail");
+  return tabs;
+}
+
+function listPowerBiArtifacts(config: PowerBiPanelConfig): {
+  tables: PowerBITable[];
+  files: string[];
+} {
+  const tables: PowerBITable[] = [];
+  const files: string[] = [];
+  if (config.includePnl) {
+    tables.push("fact_pnl");
+    files.push("fact_pnl.csv");
+  }
+  if (config.includeBalanceSheet) {
+    tables.push("fact_balance_sheet");
+    files.push("fact_balance_sheet.csv");
+  }
+  if (config.includeCashFlow) {
+    tables.push("fact_cash_flow");
+    files.push("fact_cash_flow.csv");
+  }
+  if (config.includeRatios && config.selectedRatios.length > 0) {
+    tables.push("fact_ratios");
+    files.push("fact_ratios.csv");
+  }
+  if (config.includeChecks) {
+    tables.push("fact_checks");
+    files.push("fact_checks.csv");
+  }
+  if (config.includeAuditTrail) {
+    tables.push("fact_audit_trail");
+    files.push("fact_audit_trail.csv");
+  }
+  if (config.includeStarSchemaDims) {
+    tables.push("dim_accounts", "dim_periods", "dim_statement_lines");
+    files.push("dim_accounts.csv", "dim_periods.csv", "dim_statement_lines.csv");
+  }
+  if (config.includeDaxMeasures) files.push("dax_measures.dax");
+  if (config.includePowerQueryScript) files.push("load_balanciv.pq");
+  if (config.includeRelationshipsManifest) files.push("relationships.json", "README_POWERBI.txt");
+  return { tables, files };
+}
+
+function buildFilteredLineItems(
+  config: SharedReportState,
+  statementCatalog: Record<StatementKey, StatementLineOption[]>,
+): Partial<Record<StatementKey, string[]>> {
+  const result: Partial<Record<StatementKey, string[]>> = {};
+  for (const meta of STATEMENT_META) {
+    if (!getStatementEnabled(config, meta.key)) continue;
+    const picked = config.selectedLines[meta.key];
+    if (picked.length > 0 && picked.length < statementCatalog[meta.key].length) {
+      result[meta.key] = picked;
+    }
+  }
+  return result;
+}
+
+function hasCustomRowSelection(
+  config: SharedReportState,
+  statementCatalog: Record<StatementKey, StatementLineOption[]>,
+): boolean {
+  return (
+    config.hideZeroRows ||
+    STATEMENT_META.some(
+      (meta) =>
+        getStatementEnabled(config, meta.key) &&
+        config.selectedLines[meta.key].length > 0 &&
+        config.selectedLines[meta.key].length < statementCatalog[meta.key].length,
+    )
+  );
+}
+
+function countSelectedRows(config: SharedReportState): number {
+  return STATEMENT_META.reduce(
+    (sum, meta) =>
+      sum + (getStatementEnabled(config, meta.key) ? config.selectedLines[meta.key].length : 0),
+    0,
+  );
 }
 
 function CheckboxMark({ checked }: { checked: boolean }) {
@@ -172,93 +450,112 @@ export function ExportStudioModal({
     return [...groups.entries()];
   }, [ratioCatalog]);
 
-  const suggestions = useMemo<SuggestionItem[]>(() => {
-    const base: SuggestionItem[] = [
-      {
-        id: "investor",
-        label: "Recommended: Investor Pack — P&L, Balance Sheet & Profitability Ratios",
-        preset: "investor_deck",
-      },
-      {
-        id: "credit",
-        label: "Recommended: Bank Credit Pack — Balance Sheet, Cash Flow & Liquidity/Leverage Ratios",
-        preset: "bank_credit",
-      },
-      {
-        id: "audit",
-        label: "Recommended: Full Audit Pack — All Statements, Sanity Checks & Source Trail",
-        preset: "full_audit",
-      },
-      {
-        id: "bi",
-        label: "Recommended: BI Star Schema — All 5 CSV Tables & Power BI DAX Guide",
-        preset: "bi_star_schema",
-      },
-    ];
-    if (run.audit_exceptions.length > 0) {
-      base.unshift({
-        id: "exceptions",
-        label: `Recommended: Include ${run.audit_exceptions.length} Audit Exception${run.audit_exceptions.length === 1 ? "" : "s"} & Ledger Mapping`,
-        preset: "audit_attention",
-      });
-    }
-    return base;
-  }, [run.audit_exceptions.length]);
-
   const [step, setStep] = useState<"select" | "confirm">("select");
   const [target, setTarget] = useState<ExportTarget>(initialTarget);
-  const [framework, setFramework] = useState<ExportFramework>(() => toExportFramework(run.framework));
-  const [selectedPeriods, setSelectedPeriods] = useState<string[]>(() => availablePeriods);
-  const [selectedLines, setSelectedLines] = useState<Record<StatementKey, string[]>>(() => ({
-    pnl: statementCatalog.pnl.map((line) => line.code),
-    balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
-    cash_flow: statementCatalog.cash_flow.map((line) => line.code),
-  }));
-  const [statementEnabled, setStatementEnabled] = useState<Record<StatementKey, boolean>>({
-    pnl: true,
-    balance_sheet: true,
-    cash_flow: true,
-  });
-  const [selectedRatios, setSelectedRatios] = useState<string[]>(() => ratioCatalog.map((r) => r.code));
-  const [ratiosEnabled, setRatiosEnabled] = useState(true);
-  const [governance, setGovernance] = useState({
-    sanity_checks: true,
-    exceptions: true,
-    ledger_mapping: true,
-    audit_trail: true,
-  });
-  const [hideZeroRows, setHideZeroRows] = useState(false);
-  const [excelOptions, setExcelOptions] = useState<ExcelOptions>({
-    include_cover_sheet: true,
-    include_formulas: true,
-    number_format: run.statements[0]?.currency === "INR" ? "INDIAN" : "INTERNATIONAL",
-    freeze_panes: true,
-  });
-  const [powerbiOptions, setPowerbiOptions] = useState<PowerBIOptions>({
-    tables: POWERBI_TABLE_META.map((item) => item.key),
-    include_dax_guide: true,
-    include_schema_json: true,
-  });
+  const [bothSubPanel, setBothSubPanel] = useState<ActivePanel>("excel");
+  const [viewTab, setViewTab] = useState<ViewTab>("all");
+
+  // Completely independent persistent configs — zero reset when switching tabs or reopening.
+  const [excelConfig, setExcelConfig] = useState<ExcelPanelConfig>(() =>
+    buildInitialExcelConfig(run, availablePeriods, statementCatalog, ratioCatalog),
+  );
+  const [powerBiConfig, setPowerBiConfig] = useState<PowerBiPanelConfig>(() =>
+    buildInitialPowerBiConfig(run, availablePeriods, statementCatalog, ratioCatalog),
+  );
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    scope: true,
-    statements: true,
-    ratios: true,
-    governance: true,
-    options: true,
-    stmt_pnl: false,
-    stmt_balance_sheet: false,
-    stmt_cash_flow: false,
+  const [expandedStatements, setExpandedStatements] = useState<Record<StatementKey, boolean>>({
+    pnl: false,
+    balance_sheet: false,
+    cash_flow: false,
   });
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [suggestionPaused, setSuggestionPaused] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
+  const activePanel: ActivePanel = target === "both" ? bothSubPanel : target;
+  const activeConfig: SharedReportState = activePanel === "excel" ? excelConfig : powerBiConfig;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(EXCEL_STORAGE_KEY, JSON.stringify(excelConfig));
+    } catch {
+      // Ignore storage quota/privacy mode errors silently.
+    }
+  }, [excelConfig]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(POWERBI_STORAGE_KEY, JSON.stringify(powerBiConfig));
+    } catch {
+      // Ignore storage quota/privacy mode errors silently.
+    }
+  }, [powerBiConfig]);
+
+  const suggestions = useMemo<SuggestionItem[]>(() => {
+    if (target === "excel") {
+      const list: SuggestionItem[] = [
+        {
+          id: "excel-investor",
+          label: "Recommended: Investor Deck — P&L, Balance Sheet & Profitability Ratios",
+          preset: "investor_deck",
+        },
+        {
+          id: "excel-credit",
+          label: "Recommended: Bank Credit — Balance Sheet, Cash Flow & Liquidity Ratios",
+          preset: "bank_credit",
+        },
+        {
+          id: "excel-audit",
+          label: "Recommended: Full Audit — All 7 Tabs, Formulas & Print Headers",
+          preset: "full_audit",
+        },
+      ];
+      if (run.audit_exceptions.length > 0) {
+        list.unshift({
+          id: "excel-exceptions",
+          label: `Recommended: Include Sanity Checks & ${run.audit_exceptions.length} Audit Exception${run.audit_exceptions.length === 1 ? "" : "s"}`,
+          preset: "audit_attention",
+        });
+      }
+      return list;
+    }
+    if (target === "powerbi") {
+      return [
+        {
+          id: "pbi-star",
+          label: "Recommended: BI Star Schema — All Fact/Dim CSVs, DAX, Power Query & Relationships",
+          preset: "bi_star_schema",
+        },
+        {
+          id: "pbi-exec",
+          label: "Recommended: Executive Dashboard — P&L, Balance Sheet, Ratios & DAX Measures",
+          preset: "exec_dashboard",
+        },
+        {
+          id: "pbi-audit",
+          label: "Recommended: Audit & Variance BI — All Statements, Checks & Audit Trail CSVs",
+          preset: "audit_variance_bi",
+        },
+      ];
+    }
+    return [
+      {
+        id: "both-audit",
+        label: "Recommended: Complete Audit Bundle — Full Excel Workbook + Power BI Star Schema",
+        preset: "complete_bundle",
+      },
+    ];
+  }, [run.audit_exceptions.length, target]);
+
+  useEffect(() => {
+    setSuggestionIndex(0);
+  }, [target]);
+
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isGenerating) {
+      if (event.key === "Escape" && !event.defaultPrevented && !isGenerating) {
         event.preventDefault();
         onClose();
       }
@@ -276,319 +573,475 @@ export function ExportStudioModal({
   }, [step, suggestionPaused, suggestions.length]);
 
   const query = searchQuery.trim().toLocaleLowerCase();
-
-  function matches(text: string): boolean {
-    return query.length === 0 || text.toLocaleLowerCase().includes(query);
-  }
+  const matches = (text: string): boolean =>
+    query.length === 0 || text.toLocaleLowerCase().includes(query);
 
   const activeSuggestion = suggestions[suggestionIndex % suggestions.length];
 
-  function toggleSection(id: string) {
-    setExpandedSections((current) => ({ ...current, [id]: !current[id] }));
+  function updateActiveConfig(updater: (current: SharedReportState) => SharedReportState) {
+    if (activePanel === "excel") {
+      setExcelConfig((current) => ({ ...current, ...updater(current) }));
+    } else {
+      setPowerBiConfig((current) => ({ ...current, ...updater(current) }));
+    }
   }
 
   function togglePeriod(period: string) {
-    setSelectedPeriods((current) =>
-      current.includes(period) ? current.filter((item) => item !== period) : [...current, period],
-    );
+    updateActiveConfig((current) => ({
+      ...current,
+      periods: current.periods.includes(period)
+        ? current.periods.filter((item) => item !== period)
+        : [...current.periods, period],
+    }));
   }
 
   function toggleStatementWhole(key: StatementKey) {
-    const nextEnabled = !statementEnabled[key];
-    setStatementEnabled((current) => ({ ...current, [key]: nextEnabled }));
-    setSelectedLines((current) => ({
-      ...current,
-      [key]: nextEnabled ? statementCatalog[key].map((line) => line.code) : [],
+    const nextEnabled = !getStatementEnabled(activeConfig, key);
+    updateActiveConfig((current) => ({
+      ...setStatementEnabledFlag(current, key, nextEnabled),
+      selectedLines: {
+        ...current.selectedLines,
+        [key]: nextEnabled ? statementCatalog[key].map((line) => line.code) : [],
+      },
     }));
   }
 
   function toggleStatementLine(key: StatementKey, code: string) {
-    setSelectedLines((current) => {
-      const existing = current[key];
+    updateActiveConfig((current) => {
+      const existing = current.selectedLines[key];
       const next = existing.includes(code)
         ? existing.filter((item) => item !== code)
         : [...existing, code];
-      setStatementEnabled((enabled) => ({ ...enabled, [key]: next.length > 0 }));
-      return { ...current, [key]: next };
+      return {
+        ...setStatementEnabledFlag(current, key, next.length > 0),
+        selectedLines: { ...current.selectedLines, [key]: next },
+      };
     });
   }
 
   function toggleRatio(code: string) {
-    setSelectedRatios((current) => {
-      const next = current.includes(code)
-        ? current.filter((item) => item !== code)
-        : [...current, code];
-      setRatiosEnabled(next.length > 0);
-      return next;
+    updateActiveConfig((current) => {
+      const next = current.selectedRatios.includes(code)
+        ? current.selectedRatios.filter((item) => item !== code)
+        : [...current.selectedRatios, code];
+      return { ...current, includeRatios: next.length > 0, selectedRatios: next };
     });
   }
 
   function toggleRatiosCategory(category: RatioResult["category"]) {
     const categoryCodes = ratioCatalog.filter((r) => r.category === category).map((r) => r.code);
-    const allSelected = categoryCodes.every((code) => selectedRatios.includes(code));
-    setSelectedRatios((current) => {
+    const allSelected = categoryCodes.every((code) => activeConfig.selectedRatios.includes(code));
+    updateActiveConfig((current) => {
       const next = allSelected
-        ? current.filter((code) => !categoryCodes.includes(code))
-        : [...new Set([...current, ...categoryCodes])];
-      setRatiosEnabled(next.length > 0);
-      return next;
+        ? current.selectedRatios.filter((code) => !categoryCodes.includes(code))
+        : [...new Set([...current.selectedRatios, ...categoryCodes])];
+      return { ...current, includeRatios: next.length > 0, selectedRatios: next };
     });
   }
 
-  function togglePowerBITable(table: PowerBITable) {
-    setPowerbiOptions((current) => ({
-      ...current,
-      tables: current.tables.includes(table)
-        ? current.tables.filter((item) => item !== table)
-        : [...current.tables, table],
-    }));
+  function allLinesMap(): Record<StatementKey, string[]> {
+    return {
+      pnl: statementCatalog.pnl.map((line) => line.code),
+      balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
+      cash_flow: statementCatalog.cash_flow.map((line) => line.code),
+    };
   }
 
   function handleSelectAll() {
     setSubmitError("");
-    setSelectedPeriods(availablePeriods);
-    setStatementEnabled({ pnl: true, balance_sheet: true, cash_flow: true });
-    setSelectedLines({
-      pnl: statementCatalog.pnl.map((line) => line.code),
-      balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
-      cash_flow: statementCatalog.cash_flow.map((line) => line.code),
-    });
-    setRatiosEnabled(true);
-    setSelectedRatios(ratioCatalog.map((ratio) => ratio.code));
-    setGovernance({
-      sanity_checks: true,
-      exceptions: true,
-      ledger_mapping: true,
-      audit_trail: true,
-    });
-    if (target === "excel") {
-      setExcelOptions((current) => ({
+    const allRatios = ratioCatalog.map((r) => r.code);
+    const applyExcel = () =>
+      setExcelConfig((current) => ({
         ...current,
-        include_cover_sheet: true,
-        include_formulas: true,
-        freeze_panes: true,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: true,
+        includeRatios: true,
+        includeChecks: true,
+        includeAuditTrail: true,
+        includeExecutiveSummary: true,
+        useLiveFormulas: true,
+        includePrintHeadersFooters: true,
+        freezePanes: true,
+        selectedLines: allLinesMap(),
+        selectedRatios: allRatios,
       }));
-    } else {
-      setPowerbiOptions({
-        tables: POWERBI_TABLE_META.map((item) => item.key),
-        include_dax_guide: true,
-        include_schema_json: true,
-      });
+    const applyPowerBi = () =>
+      setPowerBiConfig((current) => ({
+        ...current,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: true,
+        includeRatios: true,
+        includeChecks: true,
+        includeAuditTrail: true,
+        includeStarSchemaDims: true,
+        includeDaxMeasures: true,
+        includePowerQueryScript: true,
+        includeRelationshipsManifest: true,
+        selectedLines: allLinesMap(),
+        selectedRatios: allRatios,
+      }));
+
+    if (target === "excel") applyExcel();
+    else if (target === "powerbi") applyPowerBi();
+    else {
+      applyExcel();
+      applyPowerBi();
     }
   }
 
   function handleDeselectAll() {
     setSubmitError("");
-    setStatementEnabled({ pnl: false, balance_sheet: false, cash_flow: false });
-    setSelectedLines({ pnl: [], balance_sheet: [], cash_flow: [] });
-    setRatiosEnabled(false);
-    setSelectedRatios([]);
-    setGovernance({
-      sanity_checks: false,
-      exceptions: false,
-      ledger_mapping: false,
-      audit_trail: false,
-    });
-    if (target === "excel") {
-      setExcelOptions((current) => ({
+    const clearExcel = () =>
+      setExcelConfig((current) => ({
         ...current,
-        include_cover_sheet: false,
+        includePnl: false,
+        includeBalanceSheet: false,
+        includeCashFlow: false,
+        includeRatios: false,
+        includeChecks: false,
+        includeAuditTrail: false,
+        includeExecutiveSummary: false,
+        selectedLines: { pnl: [], balance_sheet: [], cash_flow: [] },
+        selectedRatios: [],
       }));
-    } else {
-      setPowerbiOptions({
-        tables: [],
-        include_dax_guide: false,
-        include_schema_json: false,
-      });
+    const clearPowerBi = () =>
+      setPowerBiConfig((current) => ({
+        ...current,
+        includePnl: false,
+        includeBalanceSheet: false,
+        includeCashFlow: false,
+        includeRatios: false,
+        includeChecks: false,
+        includeAuditTrail: false,
+        includeStarSchemaDims: false,
+        includeDaxMeasures: false,
+        includePowerQueryScript: false,
+        includeRelationshipsManifest: false,
+        selectedLines: { pnl: [], balance_sheet: [], cash_flow: [] },
+        selectedRatios: [],
+      }));
+
+    if (target === "excel") clearExcel();
+    else if (target === "powerbi") clearPowerBi();
+    else {
+      clearExcel();
+      clearPowerBi();
     }
   }
 
   function applyPreset(preset: PresetId) {
     setSubmitError("");
-    setSelectedPeriods(availablePeriods);
+    const allLines = allLinesMap();
+    const allRatios = ratioCatalog.map((r) => r.code);
+
     if (preset === "full_audit") {
-      setStatementEnabled({ pnl: true, balance_sheet: true, cash_flow: true });
-      setSelectedLines({
-        pnl: statementCatalog.pnl.map((line) => line.code),
-        balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
-        cash_flow: statementCatalog.cash_flow.map((line) => line.code),
-      });
-      setRatiosEnabled(true);
-      setSelectedRatios(ratioCatalog.map((r) => r.code));
-      setGovernance({ sanity_checks: true, exceptions: true, ledger_mapping: true, audit_trail: true });
-      setExcelOptions((current) => ({ ...current, include_cover_sheet: true, include_formulas: true }));
+      setExcelConfig((current) => ({
+        ...current,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: true,
+        includeRatios: true,
+        includeChecks: true,
+        includeAuditTrail: true,
+        includeExecutiveSummary: true,
+        useLiveFormulas: true,
+        includePrintHeadersFooters: true,
+        freezePanes: true,
+        selectedLines: allLines,
+        selectedRatios: allRatios,
+      }));
     } else if (preset === "investor_deck") {
-      setTarget("excel");
-      setStatementEnabled({ pnl: true, balance_sheet: true, cash_flow: false });
-      setSelectedLines({
-        pnl: statementCatalog.pnl.map((line) => line.code),
-        balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
-        cash_flow: [],
-      });
-      const profitability = ratioCatalog.filter((r) => r.category === "Profitability").map((r) => r.code);
-      setRatiosEnabled(profitability.length > 0);
-      setSelectedRatios(profitability);
-      setGovernance({ sanity_checks: false, exceptions: false, ledger_mapping: false, audit_trail: false });
-      setExcelOptions((current) => ({ ...current, include_cover_sheet: true }));
+      const profitability = ratioCatalog
+        .filter((r) => r.category === "Profitability")
+        .map((r) => r.code);
+      setExcelConfig((current) => ({
+        ...current,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: false,
+        includeRatios: profitability.length > 0,
+        includeChecks: false,
+        includeAuditTrail: false,
+        includeExecutiveSummary: true,
+        includePrintHeadersFooters: true,
+        selectedLines: { pnl: allLines.pnl, balance_sheet: allLines.balance_sheet, cash_flow: [] },
+        selectedRatios: profitability,
+      }));
     } else if (preset === "bank_credit") {
-      setTarget("excel");
-      setStatementEnabled({ pnl: false, balance_sheet: true, cash_flow: true });
-      setSelectedLines({
-        pnl: [],
-        balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
-        cash_flow: statementCatalog.cash_flow.map((line) => line.code),
-      });
       const creditRatios = ratioCatalog
         .filter((r) => r.category === "Liquidity" || r.category === "Leverage / Solvency")
         .map((r) => r.code);
-      setRatiosEnabled(creditRatios.length > 0);
-      setSelectedRatios(creditRatios);
-      setGovernance({ sanity_checks: true, exceptions: true, ledger_mapping: false, audit_trail: false });
-      setExcelOptions((current) => ({ ...current, include_cover_sheet: true }));
-    } else if (preset === "bi_star_schema") {
-      setTarget("powerbi");
-      setStatementEnabled({ pnl: true, balance_sheet: true, cash_flow: true });
-      setSelectedLines({
-        pnl: statementCatalog.pnl.map((line) => line.code),
-        balance_sheet: statementCatalog.balance_sheet.map((line) => line.code),
-        cash_flow: statementCatalog.cash_flow.map((line) => line.code),
-      });
-      setRatiosEnabled(true);
-      setSelectedRatios(ratioCatalog.map((r) => r.code));
-      setGovernance({ sanity_checks: false, exceptions: false, ledger_mapping: false, audit_trail: true });
-      setPowerbiOptions({
-        tables: POWERBI_TABLE_META.map((item) => item.key),
-        include_dax_guide: true,
-        include_schema_json: true,
-      });
-    } else if (preset === "audit_attention") {
-      setGovernance((current) => ({
+      setExcelConfig((current) => ({
         ...current,
-        exceptions: true,
-        ledger_mapping: true,
-        sanity_checks: true,
-        audit_trail: true,
+        periods: availablePeriods,
+        includePnl: false,
+        includeBalanceSheet: true,
+        includeCashFlow: true,
+        includeRatios: creditRatios.length > 0,
+        includeChecks: true,
+        includeAuditTrail: false,
+        includeExecutiveSummary: true,
+        includePrintHeadersFooters: true,
+        selectedLines: { pnl: [], balance_sheet: allLines.balance_sheet, cash_flow: allLines.cash_flow },
+        selectedRatios: creditRatios,
       }));
-      if (target === "powerbi") {
-        setPowerbiOptions((current) => ({
-          ...current,
-          tables: [...new Set<PowerBITable>([...current.tables, "fact_audit_trail"])],
-        }));
-      }
-      setExpandedSections((current) => ({ ...current, governance: true }));
+    } else if (preset === "audit_attention") {
+      setExcelConfig((current) => ({
+        ...current,
+        includeChecks: true,
+        includeAuditTrail: true,
+      }));
+    } else if (preset === "bi_star_schema") {
+      setPowerBiConfig((current) => ({
+        ...current,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: true,
+        includeRatios: true,
+        includeChecks: false,
+        includeAuditTrail: true,
+        includeStarSchemaDims: true,
+        includeDaxMeasures: true,
+        includePowerQueryScript: true,
+        includeRelationshipsManifest: true,
+        selectedLines: allLines,
+        selectedRatios: allRatios,
+      }));
+    } else if (preset === "exec_dashboard") {
+      const keyRatios = ratioCatalog
+        .filter((r) => r.category === "Profitability" || r.category === "Liquidity")
+        .map((r) => r.code);
+      setPowerBiConfig((current) => ({
+        ...current,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: false,
+        includeRatios: keyRatios.length > 0,
+        includeChecks: false,
+        includeAuditTrail: false,
+        includeStarSchemaDims: true,
+        includeDaxMeasures: true,
+        includePowerQueryScript: false,
+        includeRelationshipsManifest: true,
+        selectedLines: { pnl: allLines.pnl, balance_sheet: allLines.balance_sheet, cash_flow: [] },
+        selectedRatios: keyRatios,
+      }));
+    } else if (preset === "audit_variance_bi") {
+      setPowerBiConfig((current) => ({
+        ...current,
+        periods: availablePeriods,
+        includePnl: true,
+        includeBalanceSheet: true,
+        includeCashFlow: true,
+        includeRatios: true,
+        includeChecks: true,
+        includeAuditTrail: true,
+        includeStarSchemaDims: true,
+        includeDaxMeasures: true,
+        includePowerQueryScript: true,
+        includeRelationshipsManifest: true,
+        selectedLines: allLines,
+        selectedRatios: allRatios,
+      }));
+    } else if (preset === "complete_bundle") {
+      handleSelectAll();
     }
   }
 
-  const enabledStatementsCount = STATEMENT_META.filter((m) => statementEnabled[m.key]).length;
-  const selectedRowsCount = STATEMENT_META.reduce(
-    (count, meta) => count + (statementEnabled[meta.key] ? selectedLines[meta.key].length : 0),
-    0,
-  );
-  const selectedRatiosCount = ratiosEnabled ? selectedRatios.length : 0;
-  const anyCustomRowFilter = STATEMENT_META.some(
-    (meta) =>
-      statementEnabled[meta.key] &&
-      selectedLines[meta.key].length > 0 &&
-      selectedLines[meta.key].length < statementCatalog[meta.key].length,
-  ) || hideZeroRows;
+  const excelTabs = useMemo(() => listExcelTabs(excelConfig), [excelConfig]);
+  const pbiAssets = useMemo(() => listPowerBiArtifacts(powerBiConfig), [powerBiConfig]);
 
-  const hasExcelSelection =
-    enabledStatementsCount > 0 ||
-    selectedRatiosCount > 0 ||
-    governance.sanity_checks ||
-    governance.exceptions ||
-    governance.ledger_mapping ||
-    governance.audit_trail ||
-    excelOptions.include_cover_sheet;
-
-  const hasPowerBISelection =
-    powerbiOptions.tables.length > 0 ||
-    powerbiOptions.include_dax_guide ||
-    powerbiOptions.include_schema_json;
-
+  const excelReady = excelConfig.periods.length > 0 && excelTabs.length > 0;
+  const pbiReady = powerBiConfig.periods.length > 0 && pbiAssets.files.length > 0;
   const canContinue =
-    selectedPeriods.length > 0 &&
-    (target === "excel" ? hasExcelSelection : hasPowerBISelection);
+    target === "excel" ? excelReady : target === "powerbi" ? pbiReady : excelReady && pbiReady;
 
-  const includedExcelSheets = useMemo(() => {
-    const sheets: string[] = [];
-    if (excelOptions.include_cover_sheet) sheets.push("Executive Summary");
-    if (statementEnabled.pnl) sheets.push("P&L");
-    if (statementEnabled.balance_sheet) sheets.push("Balance Sheet");
-    if (statementEnabled.cash_flow) sheets.push("Cash Flow");
-    if (ratiosEnabled && selectedRatios.length > 0) sheets.push("Ratios");
-    if (governance.sanity_checks) sheets.push("Sanity Checks");
-    if (governance.exceptions) sheets.push("Audit Exceptions");
-    if (governance.ledger_mapping) sheets.push("Ledger Mapping");
-    if (governance.audit_trail) sheets.push("Audit Trail");
-    return sheets;
-  }, [excelOptions.include_cover_sheet, governance, ratiosEnabled, selectedRatios.length, statementEnabled]);
+  const activeRowsCount = countSelectedRows(activeConfig);
+  const activeRatiosCount = activeConfig.includeRatios ? activeConfig.selectedRatios.length : 0;
+  const activeCustomRowFilter = hasCustomRowSelection(activeConfig, statementCatalog);
+  const anyCustomRowFilter =
+    (target !== "powerbi" && hasCustomRowSelection(excelConfig, statementCatalog)) ||
+    (target !== "excel" && hasCustomRowSelection(powerBiConfig, statementCatalog));
 
-  const includedPowerBIArtifacts = useMemo(() => {
-    const items: string[] = powerbiOptions.tables.map((t) => `${t}.csv`);
-    if (powerbiOptions.include_dax_guide) items.push("dax_measures_guide.txt");
-    if (powerbiOptions.include_schema_json) items.push("schema_manifest.json");
-    return items;
-  }, [powerbiOptions]);
+  const pbiShortSummary = useMemo(() => {
+    const extras: string[] = [];
+    if (powerBiConfig.includeDaxMeasures) extras.push("DAX");
+    if (powerBiConfig.includePowerQueryScript) extras.push("PQ");
+    const base = `${pbiAssets.files.length} BI file${pbiAssets.files.length === 1 ? "" : "s"}`;
+    return extras.length > 0 ? `${base} + ${extras.join("/")}` : base;
+  }, [pbiAssets.files.length, powerBiConfig.includeDaxMeasures, powerBiConfig.includePowerQueryScript]);
 
-  function buildExportConfig(): ExportConfig {
-    const selectedLineItems: Partial<Record<StatementKey, string[]>> = {};
-    for (const meta of STATEMENT_META) {
-      if (statementEnabled[meta.key]) {
-        const picked = selectedLines[meta.key];
-        if (picked.length > 0 && picked.length < statementCatalog[meta.key].length) {
-          selectedLineItems[meta.key] = picked;
-        }
-      }
+  const footerSummary = useMemo(() => {
+    if (target === "excel") {
+      return `${excelTabs.length} Excel tab${excelTabs.length === 1 ? "" : "s"} selected`;
     }
+    if (target === "powerbi") {
+      return pbiShortSummary;
+    }
+    return `Excel (${excelTabs.length} tab${excelTabs.length === 1 ? "" : "s"}) + Power BI (${pbiAssets.files.length} file${pbiAssets.files.length === 1 ? "" : "s"})`;
+  }, [excelTabs.length, pbiAssets.files.length, pbiShortSummary, target]);
+
+  function buildExcelApiConfig(): ExportConfig {
     return {
-      target,
-      framework,
-      periods: selectedPeriods,
+      target: "excel",
+      framework: excelConfig.framework,
+      periods: excelConfig.periods,
       include_sections: {
-        pnl: statementEnabled.pnl,
-        balance_sheet: statementEnabled.balance_sheet,
-        cash_flow: statementEnabled.cash_flow,
-        ratios: ratiosEnabled && selectedRatios.length > 0,
-        sanity_checks: governance.sanity_checks,
-        exceptions: governance.exceptions,
-        ledger_mapping: governance.ledger_mapping,
-        audit_trail: governance.audit_trail,
+        pnl: excelConfig.includePnl,
+        balance_sheet: excelConfig.includeBalanceSheet,
+        cash_flow: excelConfig.includeCashFlow,
+        ratios: excelConfig.includeRatios && excelConfig.selectedRatios.length > 0,
+        sanity_checks: excelConfig.includeChecks,
+        exceptions: excelConfig.includeChecks,
+        ledger_mapping: excelConfig.includeAuditTrail,
+        audit_trail: excelConfig.includeAuditTrail,
       },
-      selected_line_items: selectedLineItems,
-      selected_ratios: ratiosEnabled ? selectedRatios : [],
-      hide_zero_rows: hideZeroRows,
-      excel_options: excelOptions,
-      powerbi_options: powerbiOptions,
+      selected_line_items: buildFilteredLineItems(excelConfig, statementCatalog),
+      selected_ratios: excelConfig.includeRatios ? excelConfig.selectedRatios : [],
+      hide_zero_rows: excelConfig.hideZeroRows,
+      excel_options: {
+        include_cover_sheet: excelConfig.includeExecutiveSummary,
+        include_formulas: excelConfig.useLiveFormulas,
+        number_format: excelConfig.numberFormatStyle === "indian" ? "INDIAN" : "INTERNATIONAL",
+        freeze_panes: excelConfig.freezePanes,
+        include_print_headers_footers: excelConfig.includePrintHeadersFooters,
+        professional_sheet_names: true,
+      },
+      powerbi_options: {
+        tables: [],
+        include_dax_guide: false,
+        include_schema_json: false,
+      },
+    };
+  }
+
+  function buildPowerBiApiConfig(): ExportConfig {
+    return {
+      target: "powerbi",
+      framework: powerBiConfig.framework,
+      periods: powerBiConfig.periods,
+      include_sections: {
+        pnl: powerBiConfig.includePnl,
+        balance_sheet: powerBiConfig.includeBalanceSheet,
+        cash_flow: powerBiConfig.includeCashFlow,
+        ratios: powerBiConfig.includeRatios && powerBiConfig.selectedRatios.length > 0,
+        sanity_checks: powerBiConfig.includeChecks,
+        exceptions: powerBiConfig.includeChecks,
+        ledger_mapping: powerBiConfig.includeAuditTrail,
+        audit_trail: powerBiConfig.includeAuditTrail,
+      },
+      selected_line_items: buildFilteredLineItems(powerBiConfig, statementCatalog),
+      selected_ratios: powerBiConfig.includeRatios ? powerBiConfig.selectedRatios : [],
+      hide_zero_rows: powerBiConfig.hideZeroRows,
+      excel_options: {
+        include_cover_sheet: false,
+        include_formulas: false,
+        number_format: "INDIAN",
+        freeze_panes: false,
+      },
+      powerbi_options: {
+        tables: pbiAssets.tables,
+        include_dax_guide: false,
+        include_schema_json: false,
+        include_star_schema_dims: powerBiConfig.includeStarSchemaDims,
+        include_dax_measures: powerBiConfig.includeDaxMeasures,
+        include_power_query_script: powerBiConfig.includePowerQueryScript,
+        include_relationships_manifest: powerBiConfig.includeRelationshipsManifest,
+      },
     };
   }
 
   async function handleGenerateReport() {
     setIsGenerating(true);
     setSubmitError("");
-    const config = buildExportConfig();
     const stem = run.run.source_filename.replace(/\.[^.]+$/, "");
-    const filename = target === "excel" ? `${stem}-custom.xlsx` : `${stem}-powerbi.zip`;
+    const filename =
+      target === "excel"
+        ? `${stem}-custom.xlsx`
+        : target === "powerbi"
+          ? `${stem}-powerbi.zip`
+          : `${stem}-bundle.zip`;
     try {
-      const blob =
-        target === "excel"
-          ? await exportRunExcel(run.run.id, config)
-          : await exportRunPowerBI(run.run.id, config);
+      let blob: Blob;
+      if (target === "excel") {
+        blob = await exportRunExcel(run.run.id, buildExcelApiConfig());
+      } else if (target === "powerbi") {
+        blob = await exportRunPowerBI(run.run.id, buildPowerBiApiConfig());
+      } else {
+        blob = await exportRunBundle(run.run.id, {
+          excel: {
+            framework: excelConfig.framework,
+            periods: excelConfig.periods,
+            include_pnl: excelConfig.includePnl,
+            include_balance_sheet: excelConfig.includeBalanceSheet,
+            include_cash_flow: excelConfig.includeCashFlow,
+            include_ratios: excelConfig.includeRatios && excelConfig.selectedRatios.length > 0,
+            include_checks: excelConfig.includeChecks,
+            include_audit_trail: excelConfig.includeAuditTrail,
+            include_executive_summary: excelConfig.includeExecutiveSummary,
+            use_live_formulas: excelConfig.useLiveFormulas,
+            number_format_style: excelConfig.numberFormatStyle,
+            include_print_headers_footers: excelConfig.includePrintHeadersFooters,
+            freeze_panes: excelConfig.freezePanes,
+            selected_line_items: buildFilteredLineItems(excelConfig, statementCatalog),
+            selected_ratios: excelConfig.includeRatios ? excelConfig.selectedRatios : [],
+            hide_zero_rows: excelConfig.hideZeroRows,
+          },
+          powerbi: {
+            framework: powerBiConfig.framework,
+            periods: powerBiConfig.periods,
+            include_pnl: powerBiConfig.includePnl,
+            include_balance_sheet: powerBiConfig.includeBalanceSheet,
+            include_cash_flow: powerBiConfig.includeCashFlow,
+            include_ratios: powerBiConfig.includeRatios && powerBiConfig.selectedRatios.length > 0,
+            include_checks: powerBiConfig.includeChecks,
+            include_audit_trail: powerBiConfig.includeAuditTrail,
+            include_star_schema_dims: powerBiConfig.includeStarSchemaDims,
+            include_dax_measures: powerBiConfig.includeDaxMeasures,
+            include_power_query_script: powerBiConfig.includePowerQueryScript,
+            include_relationships_manifest: powerBiConfig.includeRelationshipsManifest,
+            selected_line_items: buildFilteredLineItems(powerBiConfig, statementCatalog),
+            selected_ratios: powerBiConfig.includeRatios ? powerBiConfig.selectedRatios : [],
+            hide_zero_rows: powerBiConfig.hideZeroRows,
+          },
+        });
+      }
+
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
       link.download = filename;
       link.click();
       URL.revokeObjectURL(objectUrl);
+
+      const summaryPeriods =
+        target === "powerbi"
+          ? powerBiConfig.periods
+          : target === "excel"
+            ? excelConfig.periods
+            : [...new Set([...excelConfig.periods, ...powerBiConfig.periods])].sort();
+
       onComplete({
         target,
         filename,
-        frameworkLabel: frameworkDisplayLabel(framework),
-        periods: selectedPeriods,
-        detail:
-          target === "excel"
-            ? `${includedExcelSheets.length} sheet${includedExcelSheets.length === 1 ? "" : "s"} · ${selectedRowsCount} rows · ${selectedRatiosCount} ratios`
-            : `${includedPowerBIArtifacts.length} artifact${includedPowerBIArtifacts.length === 1 ? "" : "s"} · Star-Schema ZIP`,
+        frameworkLabel:
+          target === "powerbi"
+            ? frameworkDisplayLabel(powerBiConfig.framework)
+            : target === "excel"
+              ? frameworkDisplayLabel(excelConfig.framework)
+              : excelConfig.framework === powerBiConfig.framework
+                ? frameworkDisplayLabel(excelConfig.framework)
+                : `${frameworkDisplayLabel(excelConfig.framework)} / ${frameworkDisplayLabel(powerBiConfig.framework)}`,
+        periods: summaryPeriods,
+        detail: footerSummary,
       });
       onClose();
     } catch (error) {
@@ -597,6 +1050,10 @@ export function ExportStudioModal({
       setIsGenerating(false);
     }
   }
+
+  const showReports = viewTab === "all" || viewTab === "reports";
+  const showNative = viewTab === "all" || viewTab === "native";
+  const nativeTabLabel = activePanel === "excel" ? "Excel Options" : "Power BI Model";
 
   return (
     <motion.div
@@ -616,7 +1073,7 @@ export function ExportStudioModal({
         initial={{ opacity: 0, scale: 0.95, y: 16 }}
         onClick={(event) => event.stopPropagation()}
         role="dialog"
-        transition={{ type: "spring", stiffness: 360, damping: 32, mass: 0.85 }}
+        transition={LIQUID_SPRING}
       >
         {/* Header */}
         <header className="studio-header">
@@ -625,42 +1082,20 @@ export function ExportStudioModal({
             <h2 id="export-studio-title">Export Studio</h2>
           </div>
 
-          <div className="studio-target-tabs" role="tablist" aria-label="Export target format">
-            {(["excel", "powerbi"] as const).map((item) => {
-              const active = target === item;
-              return (
-                <motion.button
-                  aria-selected={active}
-                  className={active ? "studio-target-tab active" : "studio-target-tab"}
-                  key={item}
-                  onClick={() => { setTarget(item); setSubmitError(""); }}
-                  role="tab"
-                  type="button"
-                  whileTap={{ scale: 0.97 }}
-                >
-                  {active && (
-                    <motion.span
-                      className="liquid-pill-indicator"
-                      layoutId="studio-target-pill"
-                      transition={{ type: "spring", stiffness: 450, damping: 35, mass: 0.7 }}
-                    />
-                  )}
-                  <span className="studio-target-label">
-                    {item === "excel" ? "Excel (.xlsx)" : "Power BI (.zip)"}
-                  </span>
-                </motion.button>
-              );
-            })}
-            <button
-              aria-disabled="true"
-              className="studio-target-tab disabled"
-              disabled
-              type="button"
-            >
-              <span className="studio-target-label">PDF / Board Pack</span>
-              <span className="studio-soon-badge">Soon</span>
-            </button>
-          </div>
+          <GlassSegmentedControl<ExportTarget>
+            ariaLabel="Export target format"
+            onChange={(nextTarget) => {
+              setTarget(nextTarget);
+              setSubmitError("");
+            }}
+            options={TARGET_OPTIONS.map((item) => ({
+              value: item.key,
+              label: item.label,
+            }))}
+            role="tablist"
+            size="md"
+            value={target}
+          />
 
           <motion.button
             aria-label="Close Export Studio"
@@ -668,7 +1103,7 @@ export function ExportStudioModal({
             disabled={isGenerating}
             onClick={onClose}
             type="button"
-            whileTap={{ scale: 0.92 }}
+            whileTap={TAP_SCALE}
           >
             ×
           </motion.button>
@@ -682,18 +1117,22 @@ export function ExportStudioModal({
               exit={{ opacity: 0, x: -18 }}
               initial={{ opacity: 0, x: -12 }}
               key="step-select"
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              transition={MICRO_TRANSITION}
             >
               {/* Smart Search + Animated Suggestions */}
               <div className="studio-search-area">
                 <label className="studio-search-bar">
                   <span aria-hidden="true" className="search-icon">⌕</span>
                   <input
-                    aria-label="Filter sections, statement rows, ratios, or options"
+                    aria-label="Filter reports, statement rows, ratios, or options"
                     onBlur={() => setSuggestionPaused(false)}
                     onChange={(event) => setSearchQuery(event.currentTarget.value)}
                     onFocus={() => setSuggestionPaused(true)}
-                    placeholder="Search statements, line items, ratios, or export options…"
+                    placeholder={
+                      activePanel === "excel"
+                        ? "Search reports, rows, ratios, formulas, or print options…"
+                        : "Search fact tables, rows, ratios, DAX, or Power Query options…"
+                    }
                     value={searchQuery}
                   />
                   {searchQuery && (
@@ -722,9 +1161,9 @@ export function ExportStudioModal({
                         initial={{ opacity: 0, y: 8 }}
                         key={activeSuggestion.id}
                         onClick={() => applyPreset(activeSuggestion.preset)}
-                        transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                        transition={MICRO_TRANSITION}
                         type="button"
-                        whileTap={{ scale: 0.985 }}
+                        whileTap={TAP_SCALE}
                       >
                         <span aria-hidden="true" className="studio-spark">✦</span>
                         <span>{activeSuggestion.label}</span>
@@ -735,74 +1174,125 @@ export function ExportStudioModal({
                 )}
               </div>
 
-              {/* Quick Toolbar */}
+              {/* Software-Relevant Presets Toolbar */}
               <div className="studio-toolbar">
                 <div className="studio-toolbar-left">
-                  <motion.button className="studio-chip" onClick={handleSelectAll} type="button" whileTap={{ scale: 0.96 }}>
+                  <motion.button className="studio-chip" onClick={handleSelectAll} type="button" whileTap={TAP_SCALE}>
                     Select All
                   </motion.button>
-                  <motion.button className="studio-chip" onClick={handleDeselectAll} type="button" whileTap={{ scale: 0.96 }}>
+                  <motion.button className="studio-chip" onClick={handleDeselectAll} type="button" whileTap={TAP_SCALE}>
                     Deselect All
                   </motion.button>
                   <span aria-hidden="true" className="studio-toolbar-divider" />
-                  <motion.button className="studio-chip preset" onClick={() => applyPreset("full_audit")} type="button" whileTap={{ scale: 0.96 }}>
-                    Full Audit
-                  </motion.button>
-                  <motion.button className="studio-chip preset" onClick={() => applyPreset("investor_deck")} type="button" whileTap={{ scale: 0.96 }}>
-                    Investor Deck
-                  </motion.button>
-                  <motion.button className="studio-chip preset" onClick={() => applyPreset("bank_credit")} type="button" whileTap={{ scale: 0.96 }}>
-                    Bank Credit
-                  </motion.button>
-                  <motion.button className="studio-chip preset" onClick={() => applyPreset("bi_star_schema")} type="button" whileTap={{ scale: 0.96 }}>
-                    BI Star Schema
-                  </motion.button>
+                  {target === "excel" && (
+                    <>
+                      <motion.button className="studio-chip preset" onClick={() => applyPreset("full_audit")} type="button" whileTap={TAP_SCALE}>
+                        Full Audit
+                      </motion.button>
+                      <motion.button className="studio-chip preset" onClick={() => applyPreset("investor_deck")} type="button" whileTap={TAP_SCALE}>
+                        Investor Deck
+                      </motion.button>
+                      <motion.button className="studio-chip preset" onClick={() => applyPreset("bank_credit")} type="button" whileTap={TAP_SCALE}>
+                        Bank Credit
+                      </motion.button>
+                    </>
+                  )}
+                  {target === "powerbi" && (
+                    <>
+                      <motion.button className="studio-chip preset" onClick={() => applyPreset("bi_star_schema")} type="button" whileTap={TAP_SCALE}>
+                        BI Star Schema
+                      </motion.button>
+                      <motion.button className="studio-chip preset" onClick={() => applyPreset("exec_dashboard")} type="button" whileTap={TAP_SCALE}>
+                        Executive Dashboard
+                      </motion.button>
+                      <motion.button className="studio-chip preset" onClick={() => applyPreset("audit_variance_bi")} type="button" whileTap={TAP_SCALE}>
+                        Audit &amp; Variance BI
+                      </motion.button>
+                    </>
+                  )}
+                  {target === "both" && (
+                    <motion.button className="studio-chip preset" onClick={() => applyPreset("complete_bundle")} type="button" whileTap={TAP_SCALE}>
+                      Complete Audit Bundle
+                    </motion.button>
+                  )}
                 </div>
                 <span className="studio-counter-pill">
-                  {enabledStatementsCount} statement{enabledStatementsCount === 1 ? "" : "s"} · {selectedRowsCount} rows · {selectedRatiosCount} ratios
+                  {activeRowsCount} rows · {activeRatiosCount} ratios
                 </span>
               </div>
 
-              {/* Scrollable Checklist Body */}
+              {/* Category View Switcher (+ Both Sub-Switcher) */}
+              <div className="studio-subnav-row">
+                <GlassSegmentedControl<ViewTab>
+                  ariaLabel="Customization view"
+                  onChange={setViewTab}
+                  options={[
+                    { value: "all", label: "All" },
+                    { value: "reports", label: "Reports" },
+                    { value: "native", label: nativeTabLabel },
+                  ]}
+                  role="tablist"
+                  size="sm"
+                  value={viewTab}
+                />
+
+                {target === "both" && (
+                  <div className="studio-both-bar">
+                    <span className="studio-both-badge">Editing</span>
+                    <GlassSegmentedControl<ActivePanel>
+                      ariaLabel="Bundle target settings"
+                      onChange={setBothSubPanel}
+                      options={[
+                        { value: "excel", label: `Excel (${excelTabs.length})` },
+                        { value: "powerbi", label: `Power BI (${pbiAssets.files.length})` },
+                      ]}
+                      role="tablist"
+                      size="sm"
+                      value={bothSubPanel}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Scrollable Customization Body */}
               <div className="studio-body">
-                {/* Scope */}
-                <section className="studio-card">
-                  <button
-                    aria-expanded={Boolean(expandedSections.scope)}
-                    className="studio-card-header"
-                    onClick={() => toggleSection("scope")}
-                    type="button"
-                  >
-                    <div>
-                      <h3>Scope</h3>
-                      <span>Reporting framework and periods</span>
+                {/* Scope (shown in All and Reports views) */}
+                {viewTab === "all" && (
+                  <section className="studio-card">
+                    <div className="studio-card-header">
+                      <div>
+                        <h3>Scope · {activePanel === "excel" ? "Excel Workbook" : "Power BI Pack"}</h3>
+                        <span>Reporting framework and periods preserved independently per target</span>
+                      </div>
                     </div>
-                    <span className="studio-chevron">{expandedSections.scope ? "⌃" : "⌄"}</span>
-                  </button>
-                  {expandedSections.scope && (
                     <div className="studio-card-content studio-scope-grid">
                       <div className="studio-field">
                         <span className="studio-field-label">Reporting framework</span>
                         <GlassSelect
                           ariaLabel="Export reporting framework"
                           className="framework-select"
-                          onChange={(value) => setFramework(value as ExportFramework)}
+                          onChange={(value) =>
+                            updateActiveConfig((current) => ({
+                              ...current,
+                              framework: value as ExportFramework,
+                            }))
+                          }
                           options={FRAMEWORK_OPTIONS}
-                          value={framework}
+                          value={activeConfig.framework}
                         />
                       </div>
                       <div className="studio-field">
                         <span className="studio-field-label">Reporting periods</span>
                         <div className="studio-pill-row">
                           {availablePeriods.map((period) => {
-                            const active = selectedPeriods.includes(period);
+                            const active = activeConfig.periods.includes(period);
                             return (
                               <motion.button
                                 className={active ? "studio-check-pill active" : "studio-check-pill"}
                                 key={period}
                                 onClick={() => togglePeriod(period)}
                                 type="button"
-                                whileTap={{ scale: 0.97 }}
+                                whileTap={TAP_SCALE}
                               >
                                 <CheckboxMark checked={active} />
                                 <span>{period}</span>
@@ -812,33 +1302,178 @@ export function ExportStudioModal({
                         </div>
                       </div>
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* Statements & Row Picker */}
-                <section className="studio-card">
-                  <button
-                    aria-expanded={Boolean(expandedSections.statements)}
-                    className="studio-card-header"
-                    onClick={() => toggleSection("statements")}
-                    type="button"
-                  >
-                    <div>
-                      <h3>Financial Statements &amp; Row Picker</h3>
-                      <span>Expand any statement to pick exact line items — engine totals stay unchanged</span>
+                {/* Dedicated "What reports do you want?" Section */}
+                {showReports && (
+                  <section className="studio-card">
+                    <div className="studio-card-header">
+                      <div>
+                        <h3>What reports do you want?</h3>
+                        <span>
+                          {activePanel === "excel"
+                            ? "Each selected report becomes its own cleanly formatted Excel worksheet tab"
+                            : "Each selected report becomes a clean star-schema CSV fact table"}
+                        </span>
+                      </div>
                     </div>
-                    <span className="studio-chevron">{expandedSections.statements ? "⌃" : "⌄"}</span>
-                  </button>
-                  {expandedSections.statements && (
+                    <div className="studio-card-content">
+                      <div className="studio-option-grid">
+                        {STATEMENT_META.filter((meta) =>
+                          matches(`${meta.label} ${meta.description} ${meta.excelTabName} ${meta.pbiTableName}`),
+                        ).map((meta) => {
+                          const checked = getStatementEnabled(activeConfig, meta.key);
+                          return (
+                            <motion.button
+                              aria-pressed={checked}
+                              className={checked ? "studio-option-card active" : "studio-option-card"}
+                              key={meta.key}
+                              onClick={() => toggleStatementWhole(meta.key)}
+                              type="button"
+                              whileTap={TAP_SCALE}
+                            >
+                              <CheckboxMark checked={checked} />
+                              <span className="studio-option-copy">
+                                <strong>{meta.label}</strong>
+                                <small>{meta.description}</small>
+                              </span>
+                              <span className="studio-report-badge">
+                                {activePanel === "excel" ? meta.excelTabName : `${meta.pbiTableName}.csv`}
+                              </span>
+                            </motion.button>
+                          );
+                        })}
+
+                        {matches("financial ratios profitability liquidity leverage efficiency fact_ratios") && (
+                          <motion.button
+                            aria-pressed={activeConfig.includeRatios}
+                            className={activeConfig.includeRatios ? "studio-option-card active" : "studio-option-card"}
+                            onClick={() =>
+                              updateActiveConfig((current) => {
+                                const next = !current.includeRatios;
+                                return {
+                                  ...current,
+                                  includeRatios: next,
+                                  selectedRatios: next
+                                    ? current.selectedRatios.length > 0
+                                      ? current.selectedRatios
+                                      : ratioCatalog.map((r) => r.code)
+                                    : [],
+                                };
+                              })
+                            }
+                            type="button"
+                            whileTap={TAP_SCALE}
+                          >
+                            <CheckboxMark checked={activeConfig.includeRatios} />
+                            <span className="studio-option-copy">
+                              <strong>Financial Ratios</strong>
+                              <small>Deterministic margins, liquidity, leverage, and efficiency ratios</small>
+                            </span>
+                            <span className="studio-report-badge">
+                              {activePanel === "excel" ? "Financial Ratios" : "fact_ratios.csv"}
+                            </span>
+                          </motion.button>
+                        )}
+
+                        {activePanel === "excel" && matches("executive summary cover sheet kpi") && (
+                          <motion.button
+                            aria-pressed={excelConfig.includeExecutiveSummary}
+                            className={excelConfig.includeExecutiveSummary ? "studio-option-card active" : "studio-option-card"}
+                            onClick={() =>
+                              setExcelConfig((current) => ({
+                                ...current,
+                                includeExecutiveSummary: !current.includeExecutiveSummary,
+                              }))
+                            }
+                            type="button"
+                            whileTap={TAP_SCALE}
+                          >
+                            <CheckboxMark checked={excelConfig.includeExecutiveSummary} />
+                            <span className="studio-option-copy">
+                              <strong>Executive Summary</strong>
+                              <small>Cover tab with company details, audit status, and linked KPI block</small>
+                            </span>
+                            <span className="studio-report-badge">Cover tab</span>
+                          </motion.button>
+                        )}
+
+                        {matches("sanity checks exceptions fact_checks") && (
+                          <motion.button
+                            aria-pressed={activeConfig.includeChecks}
+                            className={activeConfig.includeChecks ? "studio-option-card active" : "studio-option-card"}
+                            onClick={() =>
+                              updateActiveConfig((current) => ({
+                                ...current,
+                                includeChecks: !current.includeChecks,
+                              }))
+                            }
+                            type="button"
+                            whileTap={TAP_SCALE}
+                          >
+                            <CheckboxMark checked={activeConfig.includeChecks} />
+                            <span className="studio-option-copy">
+                              <strong>Sanity Checks &amp; Exceptions</strong>
+                              <small>{run.checks.length} model checks · {run.audit_exceptions.length} flagged exceptions</small>
+                            </span>
+                            <span className="studio-report-badge">
+                              {activePanel === "excel" ? "Sanity Checks" : "fact_checks.csv"}
+                            </span>
+                          </motion.button>
+                        )}
+
+                        {matches("ledger mapping audit trail fact_audit_trail split allocations") && (
+                          <motion.button
+                            aria-pressed={activeConfig.includeAuditTrail}
+                            className={activeConfig.includeAuditTrail ? "studio-option-card active" : "studio-option-card"}
+                            onClick={() =>
+                              updateActiveConfig((current) => ({
+                                ...current,
+                                includeAuditTrail: !current.includeAuditTrail,
+                              }))
+                            }
+                            type="button"
+                            whileTap={TAP_SCALE}
+                          >
+                            <CheckboxMark checked={activeConfig.includeAuditTrail} />
+                            <span className="studio-option-copy">
+                              <strong>Ledger Mapping &amp; Audit Trail</strong>
+                              <small>{run.trial_balance.length} trial balance rows including overrides &amp; splits</small>
+                            </span>
+                            <span className="studio-report-badge">
+                              {activePanel === "excel" ? "Audit Trail" : "fact_audit_trail.csv"}
+                            </span>
+                          </motion.button>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* Statement Row Picker (All & Reports views) */}
+                {viewTab === "all" && (
+                  <section className="studio-card">
+                    <div className="studio-card-header">
+                      <div>
+                        <h3>Fine-Tune Statement Rows</h3>
+                        <span>Optional row-level filter — official engine subtotals and totals stay unchanged</span>
+                      </div>
+                    </div>
                     <div className="studio-card-content">
                       <div className="studio-inline-toggle">
                         <button
-                          aria-pressed={hideZeroRows}
-                          className={hideZeroRows ? "studio-check-pill active" : "studio-check-pill"}
-                          onClick={() => setHideZeroRows((current) => !current)}
+                          aria-pressed={activeConfig.hideZeroRows}
+                          className={activeConfig.hideZeroRows ? "studio-check-pill active" : "studio-check-pill"}
+                          onClick={() =>
+                            updateActiveConfig((current) => ({
+                              ...current,
+                              hideZeroRows: !current.hideZeroRows,
+                            }))
+                          }
                           type="button"
                         >
-                          <CheckboxMark checked={hideZeroRows} />
+                          <CheckboxMark checked={activeConfig.hideZeroRows} />
                           <span>Hide zero-value rows</span>
                         </button>
                       </div>
@@ -851,8 +1486,9 @@ export function ExportStudioModal({
                           if (query.length > 0 && visibleLines.length === 0 && !matches(meta.label)) {
                             return null;
                           }
-                          const isExpanded = Boolean(expandedSections[`stmt_${meta.key}`]) || query.length > 0;
-                          const pickedCount = statementEnabled[meta.key] ? selectedLines[meta.key].length : 0;
+                          const isExpanded = expandedStatements[meta.key] || query.length > 0;
+                          const enabled = getStatementEnabled(activeConfig, meta.key);
+                          const pickedCount = enabled ? activeConfig.selectedLines[meta.key].length : 0;
                           return (
                             <div className="studio-statement-group" key={meta.key}>
                               <div className="studio-statement-head">
@@ -861,8 +1497,8 @@ export function ExportStudioModal({
                                   onClick={() => toggleStatementWhole(meta.key)}
                                   type="button"
                                 >
-                                  <CheckboxMark checked={statementEnabled[meta.key]} />
-                                  <strong>{meta.label}</strong>
+                                  <CheckboxMark checked={enabled} />
+                                  <strong>{meta.shortLabel}</strong>
                                 </button>
                                 <span className="studio-subcount">
                                   {pickedCount} / {allLines.length} rows
@@ -870,7 +1506,12 @@ export function ExportStudioModal({
                                 <button
                                   aria-expanded={isExpanded}
                                   className="studio-expand-btn"
-                                  onClick={() => toggleSection(`stmt_${meta.key}`)}
+                                  onClick={() =>
+                                    setExpandedStatements((current) => ({
+                                      ...current,
+                                      [meta.key]: !current[meta.key],
+                                    }))
+                                  }
                                   type="button"
                                 >
                                   {isExpanded ? "Hide rows ⌃" : "Pick rows ⌄"}
@@ -880,7 +1521,7 @@ export function ExportStudioModal({
                                 <div className="studio-line-grid">
                                   {(visibleLines.length > 0 ? visibleLines : allLines).map((line) => {
                                     const checked =
-                                      statementEnabled[meta.key] && selectedLines[meta.key].includes(line.code);
+                                      enabled && activeConfig.selectedLines[meta.key].includes(line.code);
                                     return (
                                       <button
                                         className={checked ? "studio-line-item active" : "studio-line-item"}
@@ -903,31 +1544,27 @@ export function ExportStudioModal({
                         })}
                       </div>
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* Ratios */}
-                <section className="studio-card">
-                  <button
-                    aria-expanded={Boolean(expandedSections.ratios)}
-                    className="studio-card-header"
-                    onClick={() => toggleSection("ratios")}
-                    type="button"
-                  >
-                    <div>
-                      <h3>Financial Ratios</h3>
-                      <span>Grouped by category from the active run</span>
+                {/* Individual Ratios Picker (All view) */}
+                {viewTab === "all" && ratioGroups.length > 0 && (
+                  <section className="studio-card">
+                    <div className="studio-card-header">
+                      <div>
+                        <h3>Fine-Tune Financial Ratios</h3>
+                        <span>Select specific ratios by category from the active run</span>
+                      </div>
                     </div>
-                    <span className="studio-chevron">{expandedSections.ratios ? "⌃" : "⌄"}</span>
-                  </button>
-                  {expandedSections.ratios && (
                     <div className="studio-card-content studio-ratio-groups">
                       {ratioGroups.map(([category, items]) => {
                         const visibleItems = items.filter((item) =>
                           matches(`${category} ${item.name} ${item.code}`),
                         );
                         if (query.length > 0 && visibleItems.length === 0) return null;
-                        const allCatSelected = items.every((item) => selectedRatios.includes(item.code));
+                        const allCatSelected = items.every((item) =>
+                          activeConfig.selectedRatios.includes(item.code),
+                        );
                         return (
                           <div className="studio-ratio-group" key={category}>
                             <button
@@ -938,19 +1575,19 @@ export function ExportStudioModal({
                               <CheckboxMark checked={allCatSelected} />
                               <span>{category}</span>
                               <small>
-                                {items.filter((i) => selectedRatios.includes(i.code)).length}/{items.length}
+                                {items.filter((i) => activeConfig.selectedRatios.includes(i.code)).length}/{items.length}
                               </small>
                             </button>
                             <div className="studio-pill-row">
                               {visibleItems.map((ratio) => {
-                                const checked = selectedRatios.includes(ratio.code);
+                                const checked = activeConfig.selectedRatios.includes(ratio.code);
                                 return (
                                   <motion.button
                                     className={checked ? "studio-check-pill active" : "studio-check-pill"}
                                     key={ratio.code}
                                     onClick={() => toggleRatio(ratio.code)}
                                     type="button"
-                                    whileTap={{ scale: 0.97 }}
+                                    whileTap={TAP_SCALE}
                                   >
                                     <CheckboxMark checked={checked} />
                                     <span>{ratio.name}</span>
@@ -962,226 +1599,236 @@ export function ExportStudioModal({
                         );
                       })}
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* Governance & Audit */}
-                <section className="studio-card">
-                  <button
-                    aria-expanded={Boolean(expandedSections.governance)}
-                    className="studio-card-header"
-                    onClick={() => toggleSection("governance")}
-                    type="button"
-                  >
-                    <div>
-                      <h3>Governance &amp; Audit</h3>
-                      <span>Traceability tables and verification checks</span>
+                {/* Software-Native Options (ONLY Excel options in Excel; ONLY Power BI model assets in Power BI) */}
+                {showNative && (
+                  <section className="studio-card">
+                    <div className="studio-card-header">
+                      <div>
+                        <h3>
+                          {activePanel === "excel"
+                            ? "Excel Workbook Options"
+                            : "Power BI Star-Schema Model Assets"}
+                        </h3>
+                        <span>
+                          {activePanel === "excel"
+                            ? "Native Excel formatting, live formulas, print layout, and number presentation"
+                            : "Native Power BI dimensions, DAX measures, Power Query M script, and model manifest"}
+                        </span>
+                      </div>
                     </div>
-                    <span className="studio-chevron">{expandedSections.governance ? "⌃" : "⌄"}</span>
-                  </button>
-                  {expandedSections.governance && (
-                    <div className="studio-card-content studio-option-grid">
-                      {GOVERNANCE_META.filter((item) => matches(`${item.label} ${item.description}`)).map((item) => {
-                        const checked = governance[item.key];
-                        const countBadge =
-                          item.key === "sanity_checks"
-                            ? `${run.checks.length} checks`
-                            : item.key === "exceptions"
-                              ? `${run.audit_exceptions.length} flagged`
-                              : item.key === "ledger_mapping"
-                                ? `${run.mappings.length} accounts`
-                                : `${run.trial_balance.length} rows`;
-                        return (
-                          <button
-                            className={checked ? "studio-option-card active" : "studio-option-card"}
-                            key={item.key}
-                            onClick={() =>
-                              setGovernance((current) => ({ ...current, [item.key]: !current[item.key] }))
-                            }
-                            type="button"
-                          >
-                            <CheckboxMark checked={checked} />
-                            <span className="studio-option-copy">
-                              <strong>{item.label}</strong>
-                              <small>{item.description}</small>
-                            </span>
-                            <span className="studio-badge">{countBadge}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                {/* Software-Specific Options */}
-                <section className="studio-card">
-                  <button
-                    aria-expanded={Boolean(expandedSections.options)}
-                    className="studio-card-header"
-                    onClick={() => toggleSection("options")}
-                    type="button"
-                  >
-                    <div>
-                      <h3>{target === "excel" ? "Excel Workbook Preferences" : "Power BI Star-Schema Pack Options"}</h3>
-                      <span>
-                        {target === "excel"
-                          ? "Layout, formulas, and number presentation"
-                          : "Select star-schema CSV tables and companion guides"}
-                      </span>
-                    </div>
-                    <span className="studio-chevron">{expandedSections.options ? "⌃" : "⌄"}</span>
-                  </button>
-                  {expandedSections.options && (
                     <div className="studio-card-content">
-                      {target === "excel" ? (
+                      {activePanel === "excel" ? (
                         <div className="studio-option-grid">
-                          {matches("executive cover sheet") && (
-                            <button
-                              className={excelOptions.include_cover_sheet ? "studio-option-card active" : "studio-option-card"}
+                          {matches("executive cover summary sheet kpi") && (
+                            <motion.button
+                              aria-pressed={excelConfig.includeExecutiveSummary}
+                              className={excelConfig.includeExecutiveSummary ? "studio-option-card active" : "studio-option-card"}
                               onClick={() =>
-                                setExcelOptions((current) => ({
+                                setExcelConfig((current) => ({
                                   ...current,
-                                  include_cover_sheet: !current.include_cover_sheet,
+                                  includeExecutiveSummary: !current.includeExecutiveSummary,
                                 }))
                               }
                               type="button"
+                              whileTap={TAP_SCALE}
                             >
-                              <CheckboxMark checked={excelOptions.include_cover_sheet} />
+                              <CheckboxMark checked={excelConfig.includeExecutiveSummary} />
                               <span className="studio-option-copy">
-                                <strong>Executive Cover Sheet</strong>
-                                <small>Summary metadata, framework, periods, and filter notes</small>
+                                <strong>Executive Cover / Summary</strong>
+                                <small>Company header, framework, audit status, and linked KPI block</small>
                               </span>
-                            </button>
+                            </motion.button>
                           )}
-                          {matches("live excel formulas") && (
-                            <button
-                              className={excelOptions.include_formulas ? "studio-option-card active" : "studio-option-card"}
+                          {matches("live excel formulas dynamic") && (
+                            <motion.button
+                              aria-pressed={excelConfig.useLiveFormulas}
+                              className={excelConfig.useLiveFormulas ? "studio-option-card active" : "studio-option-card"}
                               onClick={() =>
-                                setExcelOptions((current) => ({
+                                setExcelConfig((current) => ({
                                   ...current,
-                                  include_formulas: !current.include_formulas,
+                                  useLiveFormulas: !current.useLiveFormulas,
                                 }))
                               }
                               type="button"
+                              whileTap={TAP_SCALE}
                             >
-                              <CheckboxMark checked={excelOptions.include_formulas} />
+                              <CheckboxMark checked={excelConfig.useLiveFormulas} />
                               <span className="studio-option-copy">
                                 <strong>Live Excel Formulas</strong>
-                                <small>Enabled for unfiltered sheets; filtered sheets keep exact values</small>
+                                <small>Dynamic formulas where tabs exist; exact Decimal fallback when deselected</small>
                               </span>
-                            </button>
+                            </motion.button>
                           )}
-                          {matches("freeze panes") && (
-                            <button
-                              className={excelOptions.freeze_panes ? "studio-option-card active" : "studio-option-card"}
+                          {matches("print headers footers page setup landscape") && (
+                            <motion.button
+                              aria-pressed={excelConfig.includePrintHeadersFooters}
+                              className={excelConfig.includePrintHeadersFooters ? "studio-option-card active" : "studio-option-card"}
                               onClick={() =>
-                                setExcelOptions((current) => ({
+                                setExcelConfig((current) => ({
                                   ...current,
-                                  freeze_panes: !current.freeze_panes,
+                                  includePrintHeadersFooters: !current.includePrintHeadersFooters,
                                 }))
                               }
                               type="button"
+                              whileTap={TAP_SCALE}
                             >
-                              <CheckboxMark checked={excelOptions.freeze_panes} />
+                              <CheckboxMark checked={excelConfig.includePrintHeadersFooters} />
+                              <span className="studio-option-copy">
+                                <strong>Print Headers &amp; Footers</strong>
+                                <small>Company/sheet/period top header &amp; confidential Page X of Y footer</small>
+                              </span>
+                            </motion.button>
+                          )}
+                          {matches("freeze panes headers lock") && (
+                            <motion.button
+                              aria-pressed={excelConfig.freezePanes}
+                              className={excelConfig.freezePanes ? "studio-option-card active" : "studio-option-card"}
+                              onClick={() =>
+                                setExcelConfig((current) => ({
+                                  ...current,
+                                  freezePanes: !current.freezePanes,
+                                }))
+                              }
+                              type="button"
+                              whileTap={TAP_SCALE}
+                            >
+                              <CheckboxMark checked={excelConfig.freezePanes} />
                               <span className="studio-option-copy">
                                 <strong>Freeze Panes</strong>
-                                <small>Lock table headers and line labels while scrolling</small>
+                                <small>Lock table headers and statement labels while scrolling</small>
                               </span>
-                            </button>
+                            </motion.button>
                           )}
                           {matches("number format indian international") && (
                             <div className="studio-format-control">
                               <span className="studio-field-label">Number format</span>
-                              <div className="studio-format-pills">
-                                {(["INDIAN", "INTERNATIONAL"] as NumberFormatStyle[]).map((style) => (
-                                  <button
-                                    className={
-                                      excelOptions.number_format === style
-                                        ? "studio-check-pill active"
-                                        : "studio-check-pill"
-                                    }
-                                    key={style}
-                                    onClick={() =>
-                                      setExcelOptions((current) => ({ ...current, number_format: style }))
-                                    }
-                                    type="button"
-                                  >
-                                    <span>{style === "INDIAN" ? "Indian (##,##,##0)" : "International (#,##0)"}</span>
-                                  </button>
-                                ))}
-                              </div>
+                              <GlassSegmentedControl<"indian" | "international">
+                                ariaLabel="Number format style"
+                                onChange={(style) =>
+                                  setExcelConfig((current) => ({
+                                    ...current,
+                                    numberFormatStyle: style,
+                                  }))
+                                }
+                                options={[
+                                  { value: "indian", label: "Indian (##,##,##0)" },
+                                  { value: "international", label: "International (#,##0)" },
+                                ]}
+                                role="radiogroup"
+                                size="sm"
+                                value={excelConfig.numberFormatStyle}
+                              />
                             </div>
                           )}
                         </div>
                       ) : (
-                        <div className="studio-pbi-wrap">
-                          <div className="studio-option-grid">
-                            {POWERBI_TABLE_META.filter((item) => matches(`${item.label} ${item.description}`)).map((item) => {
-                              const checked = powerbiOptions.tables.includes(item.key);
-                              return (
-                                <button
-                                  className={checked ? "studio-option-card active" : "studio-option-card"}
-                                  key={item.key}
-                                  onClick={() => togglePowerBITable(item.key)}
-                                  type="button"
-                                >
-                                  <CheckboxMark checked={checked} />
-                                  <span className="studio-option-copy">
-                                    <strong className="mono">{item.label}.csv</strong>
-                                    <small>{item.description}</small>
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="studio-pill-row studio-pbi-companions">
-                            <button
-                              className={powerbiOptions.include_dax_guide ? "studio-check-pill active" : "studio-check-pill"}
+                        <div className="studio-option-grid">
+                          {matches("star schema dimensions dim_accounts dim_periods dim_statement_lines") && (
+                            <motion.button
+                              aria-pressed={powerBiConfig.includeStarSchemaDims}
+                              className={powerBiConfig.includeStarSchemaDims ? "studio-option-card active" : "studio-option-card"}
                               onClick={() =>
-                                setPowerbiOptions((current) => ({
+                                setPowerBiConfig((current) => ({
                                   ...current,
-                                  include_dax_guide: !current.include_dax_guide,
+                                  includeStarSchemaDims: !current.includeStarSchemaDims,
                                 }))
                               }
                               type="button"
+                              whileTap={TAP_SCALE}
                             >
-                              <CheckboxMark checked={powerbiOptions.include_dax_guide} />
-                              <span>DAX Measures Guide (.txt)</span>
-                            </button>
-                            <button
-                              className={powerbiOptions.include_schema_json ? "studio-check-pill active" : "studio-check-pill"}
+                              <CheckboxMark checked={powerBiConfig.includeStarSchemaDims} />
+                              <span className="studio-option-copy">
+                                <strong>Star Schema Dimension Tables</strong>
+                                <small>dim_accounts.csv, dim_periods.csv, and dim_statement_lines.csv</small>
+                              </span>
+                            </motion.button>
+                          )}
+                          {matches("dax measures pack dax_measures.dax revenue margin roe roa") && (
+                            <motion.button
+                              aria-pressed={powerBiConfig.includeDaxMeasures}
+                              className={powerBiConfig.includeDaxMeasures ? "studio-option-card active" : "studio-option-card"}
                               onClick={() =>
-                                setPowerbiOptions((current) => ({
+                                setPowerBiConfig((current) => ({
                                   ...current,
-                                  include_schema_json: !current.include_schema_json,
+                                  includeDaxMeasures: !current.includeDaxMeasures,
                                 }))
                               }
                               type="button"
+                              whileTap={TAP_SCALE}
                             >
-                              <CheckboxMark checked={powerbiOptions.include_schema_json} />
-                              <span>Schema Manifest (.json)</span>
-                            </button>
-                          </div>
+                              <CheckboxMark checked={powerBiConfig.includeDaxMeasures} />
+                              <span className="studio-option-copy">
+                                <strong className="mono">dax_measures.dax</strong>
+                                <small>Ready-to-paste DAX for margins, ROE, ROA, Current Ratio &amp; YoY %</small>
+                              </span>
+                            </motion.button>
+                          )}
+                          {matches("power query m script load_balanciv.pq") && (
+                            <motion.button
+                              aria-pressed={powerBiConfig.includePowerQueryScript}
+                              className={powerBiConfig.includePowerQueryScript ? "studio-option-card active" : "studio-option-card"}
+                              onClick={() =>
+                                setPowerBiConfig((current) => ({
+                                  ...current,
+                                  includePowerQueryScript: !current.includePowerQueryScript,
+                                }))
+                              }
+                              type="button"
+                              whileTap={TAP_SCALE}
+                            >
+                              <CheckboxMark checked={powerBiConfig.includePowerQueryScript} />
+                              <span className="studio-option-copy">
+                                <strong className="mono">load_balanciv.pq</strong>
+                                <small>Power Query M-script template referencing exported UTF-8 CSVs</small>
+                              </span>
+                            </motion.button>
+                          )}
+                          {matches("relationships manifest relationships.json readme") && (
+                            <motion.button
+                              aria-pressed={powerBiConfig.includeRelationshipsManifest}
+                              className={powerBiConfig.includeRelationshipsManifest ? "studio-option-card active" : "studio-option-card"}
+                              onClick={() =>
+                                setPowerBiConfig((current) => ({
+                                  ...current,
+                                  includeRelationshipsManifest: !current.includeRelationshipsManifest,
+                                }))
+                              }
+                              type="button"
+                              whileTap={TAP_SCALE}
+                            >
+                              <CheckboxMark checked={powerBiConfig.includeRelationshipsManifest} />
+                              <span className="studio-option-copy">
+                                <strong className="mono">relationships.json + README</strong>
+                                <small>1:* star-schema cardinality map and step-by-step load guide</small>
+                              </span>
+                            </motion.button>
+                          )}
                         </div>
                       )}
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
               </div>
 
               {/* Footer */}
               <footer className="studio-footer">
-                <span className="studio-footer-hint">
-                  {canContinue
-                    ? anyCustomRowFilter
-                      ? "Custom row selection active — official engine subtotals will be preserved."
-                      : "Ready to review your export configuration."
-                    : selectedPeriods.length === 0
-                      ? "Select at least 1 reporting period to continue."
-                      : "Select at least 1 item to continue."}
-                </span>
+                <div className="studio-footer-left">
+                  <span className="studio-footer-summary">{footerSummary}</span>
+                  <span className="studio-footer-hint">
+                    {canContinue
+                      ? activeCustomRowFilter
+                        ? "Custom row filter active — engine subtotals preserved."
+                        : "Selections persist automatically when switching formats."
+                      : !excelReady && target !== "powerbi"
+                        ? "Select at least 1 Excel report or option and 1 period."
+                        : "Select at least 1 Power BI table or asset and 1 period."}
+                  </span>
+                </div>
                 <div className="studio-footer-actions">
-                  <motion.button className="glass-button" onClick={onClose} type="button" whileTap={{ scale: 0.97 }}>
+                  <motion.button className="glass-button" onClick={onClose} type="button" whileTap={TAP_SCALE}>
                     Cancel
                   </motion.button>
                   <motion.button
@@ -1189,7 +1836,7 @@ export function ExportStudioModal({
                     disabled={!canContinue}
                     onClick={() => { setSubmitError(""); setStep("confirm"); }}
                     type="button"
-                    whileTap={{ scale: 0.97 }}
+                    whileTap={TAP_SCALE}
                   >
                     Continue →
                   </motion.button>
@@ -1203,57 +1850,100 @@ export function ExportStudioModal({
               exit={{ opacity: 0, x: 18 }}
               initial={{ opacity: 0, x: 18 }}
               key="step-confirm"
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              transition={MICRO_TRANSITION}
             >
               <div className="studio-confirm-body">
                 <p className="eyebrow">Step 2 of 2 · Review export</p>
                 <h3>Apply changes and generate report?</h3>
                 <p className="studio-confirm-subtitle">
-                  Confirm the exact scope below before generating your deterministic export package.
+                  Confirm your exact package configuration before generating your deterministic export.
                 </p>
 
-                <div className="studio-summary-grid">
-                  <div className="studio-summary-item">
-                    <span>Target software</span>
-                    <strong>{target === "excel" ? "Excel Workbook (.xlsx)" : "Power BI Pack (.zip)"}</strong>
+                {target === "both" ? (
+                  <div className="studio-dual-summary">
+                    <div className="studio-dual-card">
+                      <span>Excel Workbook (.xlsx)</span>
+                      <strong>{excelTabs.length} worksheet tab{excelTabs.length === 1 ? "" : "s"}</strong>
+                      <small>{excelTabs.join(" · ")}</small>
+                      <small>
+                        {frameworkDisplayLabel(excelConfig.framework)} · {excelConfig.periods.join(", ")}
+                      </small>
+                      <small>
+                        {excelConfig.numberFormatStyle === "indian" ? "Indian format" : "International format"} ·{" "}
+                        {excelConfig.useLiveFormulas ? "Live formulas" : "Exact values"} ·{" "}
+                        {excelConfig.includePrintHeadersFooters ? "Print headers/footers" : "No print headers"}
+                      </small>
+                    </div>
+                    <div className="studio-dual-card">
+                      <span>Power BI Analytics Pack (.zip)</span>
+                      <strong>{pbiAssets.files.length} artifact file{pbiAssets.files.length === 1 ? "" : "s"}</strong>
+                      <small>{pbiAssets.files.join(" · ")}</small>
+                      <small>
+                        {frameworkDisplayLabel(powerBiConfig.framework)} · {powerBiConfig.periods.join(", ")}
+                      </small>
+                      <small>
+                        Raw unformatted Decimal CSV columns ready for Fixed Decimal import
+                      </small>
+                    </div>
                   </div>
-                  <div className="studio-summary-item">
-                    <span>Reporting framework</span>
-                    <strong>{frameworkDisplayLabel(framework)}</strong>
+                ) : (
+                  <div className="studio-summary-grid">
+                    <div className="studio-summary-item">
+                      <span>Target software</span>
+                      <strong>
+                        {target === "excel" ? "Excel Workbook (.xlsx)" : "Power BI Pack (.zip)"}
+                      </strong>
+                    </div>
+                    <div className="studio-summary-item">
+                      <span>Reporting framework</span>
+                      <strong>{frameworkDisplayLabel(activeConfig.framework)}</strong>
+                    </div>
+                    <div className="studio-summary-item">
+                      <span>Selected periods</span>
+                      <strong>{activeConfig.periods.join(", ")}</strong>
+                    </div>
+                    <div className="studio-summary-item">
+                      <span>Selected items</span>
+                      <strong>{footerSummary}</strong>
+                    </div>
+                    <div className="studio-summary-item wide">
+                      <span>{target === "excel" ? "Included worksheet tabs" : "Included pack artifacts"}</span>
+                      <strong>
+                        {(target === "excel" ? excelTabs : pbiAssets.files).join(" · ")}
+                      </strong>
+                    </div>
+                    <div className="studio-summary-item wide">
+                      <span>Native options</span>
+                      <strong>
+                        {target === "excel"
+                          ? [
+                              excelConfig.numberFormatStyle === "indian"
+                                ? "Indian format"
+                                : "International format",
+                              excelConfig.useLiveFormulas ? "Live formulas" : "Exact values",
+                              excelConfig.includePrintHeadersFooters
+                                ? "Print headers & footers"
+                                : "No print headers",
+                              excelConfig.freezePanes ? "Freeze panes" : "No freeze panes",
+                            ].join(" · ")
+                          : [
+                              powerBiConfig.includeStarSchemaDims
+                                ? "Star schema dims"
+                                : "No dim tables",
+                              powerBiConfig.includeDaxMeasures
+                                ? "DAX measures (.dax)"
+                                : "No DAX measures",
+                              powerBiConfig.includePowerQueryScript
+                                ? "Power Query (.pq)"
+                                : "No Power Query script",
+                              powerBiConfig.includeRelationshipsManifest
+                                ? "Relationships JSON"
+                                : "No relationships JSON",
+                            ].join(" · ")}
+                      </strong>
+                    </div>
                   </div>
-                  <div className="studio-summary-item">
-                    <span>Selected periods</span>
-                    <strong>{selectedPeriods.join(", ")}</strong>
-                  </div>
-                  <div className="studio-summary-item">
-                    <span>Included rows &amp; ratios</span>
-                    <strong>{selectedRowsCount} statement rows · {selectedRatiosCount} ratios</strong>
-                  </div>
-                  <div className="studio-summary-item wide">
-                    <span>{target === "excel" ? "Included worksheets" : "Included pack artifacts"}</span>
-                    <strong>
-                      {(target === "excel" ? includedExcelSheets : includedPowerBIArtifacts).join(" · ")}
-                    </strong>
-                  </div>
-                  <div className="studio-summary-item wide">
-                    <span>Active options</span>
-                    <strong>
-                      {target === "excel"
-                        ? [
-                            excelOptions.number_format === "INDIAN" ? "Indian format" : "International format",
-                            excelOptions.include_formulas ? "Live formulas" : "Exact values",
-                            excelOptions.freeze_panes ? "Freeze panes" : "No freeze panes",
-                            hideZeroRows ? "Hide zero rows" : "Show zero rows",
-                          ].join(" · ")
-                        : [
-                            `${powerbiOptions.tables.length} CSV tables`,
-                            powerbiOptions.include_dax_guide ? "DAX guide" : "No DAX guide",
-                            powerbiOptions.include_schema_json ? "Schema JSON" : "No schema JSON",
-                            hideZeroRows ? "Hide zero rows" : "Show zero rows",
-                          ].join(" · ")}
-                    </strong>
-                  </div>
-                </div>
+                )}
 
                 {anyCustomRowFilter && (
                   <p className="studio-preserve-note">
@@ -1270,7 +1960,7 @@ export function ExportStudioModal({
 
               <footer className="studio-footer">
                 <span className="studio-footer-hint">
-                  Going back preserves every checkbox, search filter, and option.
+                  Going back preserves 100% of your Excel and Power BI selections.
                 </span>
                 <div className="studio-footer-actions">
                   <motion.button
@@ -1278,7 +1968,7 @@ export function ExportStudioModal({
                     disabled={isGenerating}
                     onClick={() => { setSubmitError(""); setStep("select"); }}
                     type="button"
-                    whileTap={{ scale: 0.97 }}
+                    whileTap={TAP_SCALE}
                   >
                     No, Edit Selection
                   </motion.button>
@@ -1287,7 +1977,7 @@ export function ExportStudioModal({
                     disabled={isGenerating}
                     onClick={() => { void handleGenerateReport(); }}
                     type="button"
-                    whileTap={{ scale: 0.97 }}
+                    whileTap={TAP_SCALE}
                   >
                     {isGenerating ? (
                       <>

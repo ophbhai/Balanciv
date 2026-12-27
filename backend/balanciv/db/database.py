@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import uuid
@@ -58,6 +59,13 @@ CREATE TABLE IF NOT EXISTS mapping_overrides (
     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     source_account_name TEXT NOT NULL,
     canonical_code TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, source_account_name)
+);
+CREATE TABLE IF NOT EXISTS mapping_allocations (
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    source_account_name TEXT NOT NULL,
+    allocations_json TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (run_id, source_account_name)
 );
@@ -244,6 +252,86 @@ class Database:
                 (run_id,),
             ).fetchall()
         return {str(row["source_account_name"]): str(row["canonical_code"]) for row in rows}
+
+    def get_mapping_allocations(self, run_id: str) -> dict[str, list[dict[str, str]]]:
+        """Return merged single legacy overrides and multi-target percentage allocations."""
+        result: dict[str, list[dict[str, str]]] = {}
+        with self._connection() as connection:
+            legacy_rows = connection.execute(
+                "SELECT source_account_name, canonical_code FROM mapping_overrides "
+                "WHERE run_id = ? ORDER BY source_account_name",
+                (run_id,),
+            ).fetchall()
+            for row in legacy_rows:
+                result[str(row["source_account_name"])] = [
+                    {"canonical_code": str(row["canonical_code"]), "percentage": "100"}
+                ]
+            split_rows = connection.execute(
+                "SELECT source_account_name, allocations_json FROM mapping_allocations "
+                "WHERE run_id = ? ORDER BY source_account_name",
+                (run_id,),
+            ).fetchall()
+            for row in split_rows:
+                parsed = json.loads(str(row["allocations_json"]))
+                if isinstance(parsed, list):
+                    result[str(row["source_account_name"])] = [
+                        {
+                            "canonical_code": str(item["canonical_code"]),
+                            "percentage": str(item["percentage"]),
+                        }
+                        for item in parsed
+                        if isinstance(item, dict)
+                        and "canonical_code" in item
+                        and "percentage" in item
+                    ]
+        return result
+
+    def update_run_mapping_allocations(
+        self,
+        run_id: str,
+        *,
+        allocations: Mapping[str, list[dict[str, str]]],
+        framework: str,
+        result_json: str,
+    ) -> None:
+        """Atomically persist single/multi-target allocations and recomputed snapshot."""
+        updated_at = _now()
+        with self._connection() as connection:
+            for source_name, items in allocations.items():
+                if len(items) == 1 and items[0]["percentage"] == "100":
+                    connection.execute(
+                        "DELETE FROM mapping_allocations "
+                        "WHERE run_id = ? AND source_account_name = ?",
+                        (run_id, source_name),
+                    )
+                    connection.execute(
+                        "INSERT INTO mapping_overrides "
+                        "(run_id, source_account_name, canonical_code, updated_at) "
+                        "VALUES (?, ?, ?, ?) ON CONFLICT(run_id, source_account_name) "
+                        "DO UPDATE SET canonical_code = excluded.canonical_code, "
+                        "updated_at = excluded.updated_at",
+                        (run_id, source_name, items[0]["canonical_code"], updated_at),
+                    )
+                else:
+                    connection.execute(
+                        "DELETE FROM mapping_overrides "
+                        "WHERE run_id = ? AND source_account_name = ?",
+                        (run_id, source_name),
+                    )
+                    connection.execute(
+                        "INSERT INTO mapping_allocations "
+                        "(run_id, source_account_name, allocations_json, updated_at) "
+                        "VALUES (?, ?, ?, ?) ON CONFLICT(run_id, source_account_name) "
+                        "DO UPDATE SET allocations_json = excluded.allocations_json, "
+                        "updated_at = excluded.updated_at",
+                        (run_id, source_name, json.dumps(items), updated_at),
+                    )
+            cursor = connection.execute(
+                "UPDATE runs SET framework = ?, result_json = ? WHERE id = ?",
+                (framework, result_json, run_id),
+            )
+            if cursor.rowcount == 0:
+                raise DatabaseNotFoundError(f"Run {run_id!r} was not found.")
 
     def update_run_mapping_results(
         self,

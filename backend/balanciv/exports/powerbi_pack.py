@@ -230,41 +230,69 @@ def _audit_trail_rows(
         if ledger.period not in selected_periods:
             continue
         mapped = effective_mappings.get((ledger.account_name, ledger.account_code))
-        if mapped is not None:
+        raw_allocs = mapped.get("allocations") if mapped is not None else None
+        alloc_entries: list[tuple[str | None, str, Decimal]] = []
+        if isinstance(raw_allocs, list) and len(raw_allocs) > 0:
+            for entry in raw_allocs:
+                if isinstance(entry, dict):
+                    code_val = entry.get("canonical_code")
+                    pct_text = str(entry.get("percentage", "100"))
+                    alloc_entries.append(
+                        (
+                            code_val if isinstance(code_val, str) else None,
+                            pct_text,
+                            Decimal(pct_text),
+                        )
+                    )
+        elif mapped is not None:
             canonical_raw = mapped.get("canonical_code")
-            canonical: str | None = canonical_raw if isinstance(canonical_raw, str) else None
+            canonical_opt: str | None = canonical_raw if isinstance(canonical_raw, str) else None
+            pct_str = "100" if canonical_opt else "0"
+            alloc_entries.append((canonical_opt, pct_str, Decimal(pct_str)))
+        else:
+            auto_code, _confidence, _nb = map_account_to_line(
+                ledger.account_name, ledger.account_code, framework=context.framework
+            )
+            pct_str = "100" if auto_code else "0"
+            alloc_entries.append((auto_code, pct_str, Decimal(pct_str)))
+        if mapped is not None:
             nb_raw = mapped.get("normal_balance")
             normal_balance_text = nb_raw if isinstance(nb_raw, str) else ""
         else:
-            canonical, _confidence, normal_balance = map_account_to_line(
+            _c, _confidence, normal_balance = map_account_to_line(
                 ledger.account_name, ledger.account_code, framework=context.framework
             )
             normal_balance_text = normal_balance.value if normal_balance is not None else ""
-        debit_val = None if ledger.debit.value is None else ledger.debit.value.amount
-        credit_val = None if ledger.credit.value is None else ledger.credit.value.amount
+        base_debit = None if ledger.debit.value is None else ledger.debit.value.amount
+        base_credit = None if ledger.credit.value is None else ledger.credit.value.amount
         currency = ledger.debit.value.currency.value if ledger.debit.value else (
             ledger.credit.value.currency.value if ledger.credit.value else ""
         )
         scale = ledger.debit.value.scale.value if ledger.debit.value else (
             ledger.credit.value.scale.value if ledger.credit.value else ""
         )
-        rows.append(
-            (
-                ledger.source_ref.file_name,
-                ledger.source_ref.sheet or "",
-                "" if ledger.source_ref.row is None else ledger.source_ref.row,
-                ledger.period,
-                ledger.account_code,
-                ledger.account_name,
-                canonical or "UNMAPPED",
-                normal_balance_text,
-                _format_decimal(debit_val),
-                _format_decimal(credit_val),
-                currency,
-                scale,
-                "; ".join(f"{exc.code}: {exc.message}" for exc in ledger.exceptions),
+        hundred = Decimal("100")
+        for canonical, pct_text, pct_dec in alloc_entries:
+            debit_val = None if base_debit is None else (base_debit * (pct_dec / hundred))
+            credit_val = None if base_credit is None else (base_credit * (pct_dec / hundred))
+            rows.append(
+                (
+                    ledger.source_ref.file_name,
+                    ledger.source_ref.sheet or "",
+                    "" if ledger.source_ref.row is None else ledger.source_ref.row,
+                    ledger.period,
+                    ledger.account_code,
+                    ledger.account_name,
+                    canonical or "UNMAPPED",
+                    pct_text,
+                    normal_balance_text,
+                    _format_decimal(debit_val),
+                    _format_decimal(credit_val),
+                    currency,
+                    scale,
+                    "; ".join(f"{exc.code}: {exc.message}" for exc in ledger.exceptions),
+                )
             )
-        )
     return rows
 
 
@@ -367,6 +395,197 @@ Decimal Number (Fixed Decimal) in Power Query to preserve exact arithmetic.
 """
 
 
+def _single_statement_rows(
+    context: ExportContext,
+    config: ExportConfig,
+    periods: tuple[str, ...],
+    key: StatementKey,
+) -> list[tuple[object, ...]]:
+    selected_periods = set(periods)
+    statement_type = STATEMENT_KEY_TO_TYPE[key]
+    by_period = {
+        statement.period: statement
+        for statement in context.statements
+        if statement.statement_type is statement_type and statement.period in selected_periods
+    }
+    all_codes = list(
+        dict.fromkeys(
+            line.code
+            for period in periods
+            if period in by_period
+            for line in by_period[period].lines
+        )
+    )
+    requested_codes = config.selected_line_items.get(key)
+    allowed_codes = set(requested_codes) if requested_codes else set(all_codes)
+    kept_codes = [code for code in all_codes if code in allowed_codes]
+    if config.hide_zero_rows:
+        kept_codes = [
+            code
+            for code in kept_codes
+            if not _is_all_zero_in_periods(code, by_period, periods)
+        ]
+    kept_set = set(kept_codes)
+    rows: list[tuple[object, ...]] = []
+    for period in periods:
+        statement = by_period.get(period)
+        if statement is None:
+            continue
+        for line in statement.lines:
+            if line.code not in kept_set:
+                continue
+            section = AccountingFrameworkMaps.section_for_code(line.code, statement.framework)
+            amount = None if line.figure.value is None else line.figure.value.amount
+            rows.append(
+                (
+                    statement.period,
+                    section,
+                    line.code,
+                    line.label,
+                    "true" if line.is_subtotal else "false",
+                    _format_decimal(amount),
+                    statement.currency.value,
+                    statement.scale.value,
+                )
+            )
+    return rows
+
+
+def _build_dax_measures(context: ExportContext) -> str:
+    return f"""// Balanciv Power BI DAX Measures
+// Entity: {context.entity_name} | Framework: {context.framework.value}
+
+Revenue =
+CALCULATE(
+    SUM(fact_pnl[amount]),
+    fact_pnl[canonical_code] = "REVENUE"
+)
+
+Cost of Goods Sold =
+CALCULATE(
+    SUM(fact_pnl[amount]),
+    fact_pnl[canonical_code] = "COST_OF_GOODS_SOLD"
+)
+
+Gross Profit =
+CALCULATE(
+    SUM(fact_pnl[amount]),
+    fact_pnl[canonical_code] = "GROSS_PROFIT"
+)
+
+Gross Margin % =
+DIVIDE([Gross Profit], [Revenue])
+
+EBITDA =
+CALCULATE(
+    SUM(fact_pnl[amount]),
+    fact_pnl[canonical_code] IN {{
+        "PROFIT_BEFORE_TAX",
+        "INTEREST_EXPENSE",
+        "DEPRECIATION_AMORTIZATION"
+    }}
+)
+
+EBITDA Margin % =
+DIVIDE([EBITDA], [Revenue])
+
+Net Profit =
+CALCULATE(
+    SUM(fact_pnl[amount]),
+    fact_pnl[canonical_code] = "NET_PROFIT"
+)
+
+Net Margin % =
+DIVIDE([Net Profit], [Revenue])
+
+Total Assets =
+CALCULATE(
+    SUM(fact_balance_sheet[amount]),
+    fact_balance_sheet[canonical_code] = "TOTAL_ASSETS"
+)
+
+Current Assets =
+CALCULATE(
+    SUM(fact_balance_sheet[amount]),
+    fact_balance_sheet[canonical_code] = "CURRENT_ASSETS"
+)
+
+Current Liabilities =
+CALCULATE(
+    SUM(fact_balance_sheet[amount]),
+    fact_balance_sheet[canonical_code] = "CURRENT_LIABILITIES"
+)
+
+Current Ratio =
+DIVIDE([Current Assets], [Current Liabilities])
+
+Debt to Equity =
+CALCULATE(
+    MAX(fact_ratios[value]),
+    fact_ratios[ratio_code] = "DEBT_TO_EQUITY"
+)
+
+ROE =
+CALCULATE(
+    MAX(fact_ratios[value]),
+    fact_ratios[ratio_code] = "ROE"
+)
+
+ROA =
+CALCULATE(
+    MAX(fact_ratios[value]),
+    fact_ratios[ratio_code] = "ROA"
+)
+
+Revenue Prior Period =
+VAR CurrentOrder = SELECTEDVALUE(dim_periods[period_order])
+RETURN
+CALCULATE(
+    [Revenue],
+    FILTER(ALL(dim_periods), dim_periods[period_order] = CurrentOrder - 1)
+)
+
+Revenue YoY Variance % =
+DIVIDE([Revenue] - [Revenue Prior Period], [Revenue Prior Period])
+"""
+
+
+def _build_power_query_script(tables: list[str]) -> str:
+    entries = "\n".join(
+        f'    // Load {name}\n'
+        f'    {name}_Source = Csv.Document(File.Contents(FolderPath & "\\{name}.csv"), '
+        f'[Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),\n'
+        f'    {name}_Headers = Table.PromoteHeaders({name}_Source, [PromoteAllScalars=true]),'
+        for name in tables
+    )
+    return (
+        "let\n"
+        '    FolderPath = "C:\\path\\to\\extracted\\powerbi",\n'
+        f"{entries}\n"
+        "    Result = FolderPath\n"
+        "in\n"
+        "    Result\n"
+    )
+
+
+def _build_readme(context: ExportContext, tables: list[str]) -> str:
+    listed = "\n".join(f"  - {name}.csv" for name in tables)
+    return (
+        f"Balanciv Power BI Star-Schema Pack\n"
+        f"==================================\n"
+        f"Entity: {context.entity_name}\n"
+        f"Project: {context.project_name}\n"
+        f"Framework: {context.framework.value}\n\n"
+        f"Included CSV Tables:\n{listed}\n\n"
+        "Setup Steps:\n"
+        "1. Extract this ZIP archive to a local folder.\n"
+        "2. Open Power BI Desktop -> Get Data -> Text/CSV (or paste load_balanciv.pq).\n"
+        "3. Set numeric columns (amount, value, debit_amount, credit_amount) to Fixed Decimal.\n"
+        "4. Connect relationships per relationships.json (1:* single-direction).\n"
+        "5. Paste measures from dax_measures.dax into a Measures table.\n"
+    )
+
+
 def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> bytes:
     """Build a UTF-8 star-schema Power BI .zip pack strictly honoring ExportConfig."""
     periods = validate_periods(context, config)
@@ -375,10 +594,14 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
         not requested_tables
         and not config.powerbi_options.include_dax_guide
         and not config.powerbi_options.include_schema_json
+        and not config.powerbi_options.include_dax_measures
+        and not config.powerbi_options.include_power_query_script
+        and not config.powerbi_options.include_relationships_manifest
     ):
         raise ValueError("Select at least one Power BI table or companion artifact to export.")
 
     artifacts: dict[str, int] = {}
+    csv_tables_written: list[str] = []
     filtered_statements: list[str] = []
     zip_buffer = BytesIO()
     with ZipFile(zip_buffer, mode="w", compression=ZIP_DEFLATED) as archive:
@@ -404,6 +627,55 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
                 ),
             )
             artifacts["fact_statements.csv"] = len(stmt_rows)
+            csv_tables_written.append("fact_statements")
+
+        single_statement_tables: tuple[tuple[str, StatementKey], ...] = (
+            ("fact_pnl", "pnl"),
+            ("fact_balance_sheet", "balance_sheet"),
+            ("fact_cash_flow", "cash_flow"),
+        )
+        for table_name, typed_key in single_statement_tables:
+            if table_name in requested_tables:
+                rows = _single_statement_rows(context, config, periods, typed_key)
+                archive.writestr(
+                    f"{table_name}.csv",
+                    _csv_bytes(
+                        (
+                            "period",
+                            "section",
+                            "canonical_code",
+                            "label",
+                            "is_subtotal",
+                            "amount",
+                            "currency",
+                            "scale",
+                        ),
+                        rows,
+                    ),
+                )
+                artifacts[f"{table_name}.csv"] = len(rows)
+                csv_tables_written.append(table_name)
+
+        if "fact_checks" in requested_tables:
+            check_rows: list[tuple[object, ...]] = [
+                (
+                    check.code,
+                    "PASS" if check.passed else "FAIL",
+                    check.message,
+                    "" if check.difference is None else _format_decimal(check.difference.amount),
+                    "" if check.difference is None else check.difference.currency.value,
+                )
+                for check in context.checks
+            ]
+            archive.writestr(
+                "fact_checks.csv",
+                _csv_bytes(
+                    ("check_code", "status", "message", "difference", "currency"),
+                    check_rows,
+                ),
+            )
+            artifacts["fact_checks.csv"] = len(check_rows)
+            csv_tables_written.append("fact_checks")
 
         if "fact_ratios" in requested_tables:
             ratio_rows = _selected_ratio_rows(context, config, periods)
@@ -427,6 +699,7 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
                 ),
             )
             artifacts["fact_ratios.csv"] = len(ratio_rows)
+            csv_tables_written.append("fact_ratios")
 
         if "dim_accounts" in requested_tables:
             acct_rows = _dim_account_rows(context, config, periods)
@@ -445,6 +718,26 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
                 ),
             )
             artifacts["dim_accounts.csv"] = len(acct_rows)
+            csv_tables_written.append("dim_accounts")
+
+        if "dim_statement_lines" in requested_tables:
+            acct_rows = _dim_account_rows(context, config, periods)
+            archive.writestr(
+                "dim_statement_lines.csv",
+                _csv_bytes(
+                    (
+                        "line_code",
+                        "label",
+                        "statement_type",
+                        "section",
+                        "is_subtotal",
+                        "normal_balance",
+                    ),
+                    acct_rows,
+                ),
+            )
+            artifacts["dim_statement_lines.csv"] = len(acct_rows)
+            csv_tables_written.append("dim_statement_lines")
 
         if "dim_periods" in requested_tables:
             period_rows: list[tuple[object, ...]] = [
@@ -455,6 +748,7 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
                 _csv_bytes(("period", "period_order"), period_rows),
             )
             artifacts["dim_periods.csv"] = len(period_rows)
+            csv_tables_written.append("dim_periods")
 
         if "fact_audit_trail" in requested_tables:
             audit_rows = _audit_trail_rows(context, config, periods)
@@ -469,6 +763,7 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
                         "account_code",
                         "ledger_name",
                         "mapped_key",
+                        "allocation_pct",
                         "normal_balance",
                         "debit_amount",
                         "credit_amount",
@@ -480,11 +775,65 @@ def build_powerbi_zip_bytes(context: ExportContext, config: ExportConfig) -> byt
                 ),
             )
             artifacts["fact_audit_trail.csv"] = len(audit_rows)
+            csv_tables_written.append("fact_audit_trail")
 
         if config.powerbi_options.include_dax_guide:
             guide = _build_dax_guide(context, periods)
             archive.writestr("dax_measures_guide.txt", guide.encode("utf-8"))
             artifacts["dax_measures_guide.txt"] = len(guide.splitlines())
+
+        if config.powerbi_options.include_dax_measures:
+            dax = _build_dax_measures(context)
+            archive.writestr("dax_measures.dax", dax.encode("utf-8"))
+            artifacts["dax_measures.dax"] = len(dax.splitlines())
+
+        if config.powerbi_options.include_power_query_script:
+            pq = _build_power_query_script(csv_tables_written)
+            archive.writestr("load_balanciv.pq", pq.encode("utf-8"))
+            artifacts["load_balanciv.pq"] = len(pq.splitlines())
+
+        if config.powerbi_options.include_relationships_manifest:
+            relationships_payload: dict[str, Any] = {
+                "schema_version": "1.0",
+                "framework": context.framework.value,
+                "periods": list(periods),
+                "tables": artifacts,
+                "relationships": [
+                    {
+                        "from": "dim_statement_lines.line_code",
+                        "to": "fact_pnl.canonical_code",
+                        "cardinality": "1:*",
+                    },
+                    {
+                        "from": "dim_statement_lines.line_code",
+                        "to": "fact_balance_sheet.canonical_code",
+                        "cardinality": "1:*",
+                    },
+                    {
+                        "from": "dim_statement_lines.line_code",
+                        "to": "fact_cash_flow.canonical_code",
+                        "cardinality": "1:*",
+                    },
+                    {
+                        "from": "dim_periods.period",
+                        "to": "fact_ratios.period",
+                        "cardinality": "1:*",
+                    },
+                    {
+                        "from": "dim_periods.period",
+                        "to": "fact_audit_trail.period",
+                        "cardinality": "1:*",
+                    },
+                ],
+            }
+            archive.writestr(
+                "relationships.json",
+                json.dumps(relationships_payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            )
+            archive.writestr(
+                "README_POWERBI.txt",
+                _build_readme(context, csv_tables_written).encode("utf-8"),
+            )
 
         if config.powerbi_options.include_schema_json:
             manifest: dict[str, Any] = {

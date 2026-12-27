@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
-from balanciv.engine.mapping import map_account_to_line
+from balanciv.engine.mapping import MappingAllocation, format_allocation_pct, map_account_to_line
 from balanciv.engine.model import AccountingFramework, CheckResult, LedgerRow, Statement
 from balanciv.engine.money import Currency, Money, Scale
 
@@ -263,6 +263,46 @@ def _sign_check(
     )
 
 
+def _allocation_total_check(
+    allocations: Mapping[str, Sequence[MappingAllocation]] | None,
+    *,
+    currency: Currency,
+) -> CheckResult:
+    issues: list[str] = []
+    if allocations:
+        hundred = Decimal("100")
+        for account_name, items in sorted(allocations.items()):
+            active = [item for item in items if item.percentage > Decimal("0")]
+            if not active:
+                continue  # Explicitly unmapped (0%); tracked via unmapped_items.
+            total_pct = sum((item.percentage for item in active), Decimal("0"))
+            if total_pct != hundred:
+                formatted = format_allocation_pct(total_pct)
+                if total_pct > hundred:
+                    issues.append(
+                        f'Total {formatted}% on "{account_name}" — '
+                        "over-allocation causes double-counting"
+                    )
+                else:
+                    remainder = format_allocation_pct(hundred - total_pct)
+                    issues.append(
+                        f'Total {formatted}% on "{account_name}" — '
+                        f"partial allocation leaves {remainder}% unallocated"
+                    )
+    return CheckResult(
+        code="ALLOCATION_TOTAL",
+        passed=not issues,
+        message=(
+            "All mapped account allocations sum to 100%"
+            if not issues
+            else "; ".join(issues)
+        ),
+        difference=Money(Decimal("0"), currency, Scale.UNITS)
+        if not issues
+        else _failure_difference(currency),
+    )
+
+
 def run_checks(
     ledger_rows: Sequence[LedgerRow],
     *,
@@ -270,8 +310,9 @@ def run_checks(
     bs: Statement | None = None,
     cf: Statement | None = None,
     framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III,
+    allocations: Mapping[str, Sequence[MappingAllocation]] | None = None,
 ) -> list[CheckResult]:
-    """Run TB, statement tie-out, plug, missing-value and sign checks."""
+    """Run TB, statement tie-out, plug, missing-value, sign, and allocation checks."""
     statements = (pnl, bs, cf)
     currency = _default_currency(ledger_rows, statements)
     return [
@@ -281,6 +322,7 @@ def run_checks(
         _zero_plug(ledger_rows, statements, currency=currency),
         _missing_values(ledger_rows, currency=currency),
         _sign_check(ledger_rows, currency=currency, framework=framework),
+        _allocation_total_check(allocations, currency=currency),
     ]
 
 
