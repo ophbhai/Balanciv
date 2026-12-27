@@ -14,8 +14,25 @@ from __future__ import annotations
 from pathlib import Path
 
 from balanciv.engine.ingest.csv_ingest import ingest_csv
+from balanciv.engine.ingest.merge import (
+    MergedIngestResult,
+    MergedSourceFile,
+    MergeValidationError,
+    aggregate_same_period_balances,
+    ingest_merged_files,
+)
 from balanciv.engine.ingest.tally_xml import ingest_tally_xml
 from balanciv.engine.ingest.xlsx_ingest import ingest_xlsx
+
+__all__ = [
+    "MergedIngestResult",
+    "MergedSourceFile",
+    "MergeValidationError",
+    "UNSUPPORTED_EXT_MSG",
+    "aggregate_same_period_balances",
+    "ingest_file",
+    "ingest_merged_files",
+]
 
 UNSUPPORTED_EXT_MSG = (
     "Unsupported file extension. "

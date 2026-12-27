@@ -427,7 +427,7 @@ def test_custom_excel_export_hide_zero_rows_and_indian_format(tmp_path: Path) ->
         assert workbook.sheetnames == ["P&L", "Balance Sheet", "Audit Trail"]
         pnl = workbook["P&L"]
         assert pnl.freeze_panes == "C5"
-        assert pnl.cell(5, 3).number_format == '#,##,##0;[Red](#,##,##0);"-"'
+        assert pnl.cell(5, 3).number_format == '[$-en-IN]#,##,##0;[Red][$-en-IN](#,##,##0);"-"'
         workbook.close()
 
 
@@ -719,14 +719,14 @@ def test_mapping_split_allocations_unmapped_and_over_allocation(tmp_path: Path) 
         wb = load_workbook(BytesIO(excel_resp.content), data_only=False)
         audit = wb["Audit Trail"]
         excel_splits = [
-            (audit.cell(r, 4).value, str(audit.cell(r, 5).value))
+            (audit.cell(r, 4).value, Decimal(str(audit.cell(r, 5).value)))
             for r in range(5, audit.max_row + 1)
             if audit.cell(r, 3).value == "Repairs and Maintenance"
         ]
         wb.close()
         assert excel_splits == [
-            ("COST_OF_GOODS_SOLD", "60"),
-            ("OTHER_OPERATING_EXPENSES", "40"),
+            ("COST_OF_GOODS_SOLD", Decimal("0.6")),
+            ("OTHER_OPERATING_EXPENSES", Decimal("0.4")),
         ]
 
         pbi_resp = client.post(

@@ -13,6 +13,7 @@ import {
   updateFramework,
   updateMappingAllocations,
   updateProject,
+  uploadMergedRun,
   uploadRun,
 } from "./api";
 import type { ExportTarget, Framework, MappingAllocationInput, Project, RunSnapshot } from "./api";
@@ -248,17 +249,19 @@ function UploadCard({
 }: {
   project: Project;
   busy: boolean;
-  onUpload: (files: File[], framework: Framework) => void;
+  onUpload: (files: File[], framework: Framework, merge: boolean) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [framework, setFramework] = useState<Framework>(project.default_framework);
+  const [uploadMode, setUploadMode] = useState<"merge" | "separate">("merge");
   const [dragging, setDragging] = useState(false);
   const [fileError, setFileError] = useState("");
 
   useEffect(() => {
     setFramework(project.default_framework);
     setFiles([]);
+    setUploadMode("merge");
   }, [project.id, project.default_framework]);
 
   function acceptFiles(candidates: File[]) {
@@ -274,9 +277,11 @@ function UploadCard({
     acceptFiles(Array.from(event.dataTransfer.files));
   }
 
+  const isMergeMode = files.length >= 2 && uploadMode === "merge";
+
   return (
     <section className="upload-stage">
-      <div className="upload-intro"><span className="upload-orbit" aria-hidden="true"><span>↥</span></span><p className="eyebrow">Start with a trial balance</p><h2>Bring your numbers into focus.</h2><p>Drop a file to build linked statements, ratios, checks, and a traceable audit view.</p></div>
+      <div className="upload-intro"><span className="upload-orbit" aria-hidden="true"><span>↥</span></span><p className="eyebrow">Start with a trial balance</p><h2>Bring your numbers into focus.</h2><p>Drop one or more files to build linked statements, ratios, checks, and a traceable audit view.</p></div>
       <div className={dragging ? "glass-panel upload-card dragging" : "glass-panel upload-card"} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
         <div className="upload-card-top"><div><span className="eyebrow">Trial balance file</span><h3>Upload source file</h3></div><span className="file-types">CSV · XLSX · XML</span></div>
         <motion.button className="dropzone" onClick={() => fileInput.current?.click()} type="button" whileTap={TAP_SCALE}>
@@ -286,9 +291,26 @@ function UploadCard({
         </motion.button>
         <input accept=".csv,.xlsx,.xml" className="visually-hidden" multiple onChange={(event) => acceptFiles(Array.from(event.currentTarget.files ?? []))} ref={fileInput} type="file" />
         {fileError && <p className="form-error" role="alert">{fileError}</p>}
+        {files.length >= 2 && (
+          <div className="upload-mode-field">
+            <span className="upload-mode-label">Multi-file mode</span>
+            <GlassSegmentedControl<"merge" | "separate">
+              ariaLabel="Multi-file upload mode"
+              className="upload-mode-control"
+              onChange={setUploadMode}
+              options={[
+                { value: "merge", label: "Merge into one report" },
+                { value: "separate", label: "Create separate runs" },
+              ]}
+              role="radiogroup"
+              size="sm"
+              value={uploadMode}
+            />
+          </div>
+        )}
         <label className="framework-field">Reporting framework<FrameworkSelect disabled={busy} onChange={setFramework} value={framework} /></label>
-        <motion.button className="glass-button primary-button upload-submit" disabled={busy || files.length === 0} onClick={() => onUpload(files, framework)} type="button" whileTap={TAP_SCALE}>
-          {busy ? <><span className="button-spinner" /> Processing with Balanciv engine…</> : <><span aria-hidden="true">↗</span> Upload &amp; analyze</>}
+        <motion.button className="glass-button primary-button upload-submit" disabled={busy || files.length === 0} onClick={() => onUpload(files, framework, isMergeMode)} type="button" whileTap={TAP_SCALE}>
+          {busy ? <><span className="button-spinner" /> Processing with Balanciv engine…</> : <><span aria-hidden="true">↗</span> {isMergeMode ? "Merge & analyze" : "Upload & analyze"}</>}
         </motion.button>
         <p className="upload-footnote"><span className="secure-dot" /> Files are processed by your local Balanciv API.</p>
       </div>
@@ -488,15 +510,20 @@ export default function App() {
     }
   }
 
-  async function handleUpload(files: File[], framework: Framework) {
+  async function handleUpload(files: File[], framework: Framework, merge: boolean) {
     if (!selectedProject) return;
     setIsUploading(true);
     setError("");
     setUploadCompletion(null);
     const completedRuns: RunSnapshot[] = [];
     const failures: string[] = [];
-    for (const [index, file] of files.entries()) {
-      setUploadProgress({ current: index + 1, total: files.length, fileName: file.name, stepIndex: 0 });
+    if (merge && files.length >= 2) {
+      setUploadProgress({
+        current: 1,
+        total: 1,
+        fileName: `${files.length} files (${files.map((file) => file.name).join(" · ")})`,
+        stepIndex: 0,
+      });
       const timer = window.setInterval(() => {
         setUploadProgress((current) => current === null ? null : {
           ...current,
@@ -504,11 +531,28 @@ export default function App() {
         });
       }, 900);
       try {
-        completedRuns.push(await uploadRun(selectedProject.id, file, framework));
+        completedRuns.push(await uploadMergedRun(selectedProject.id, files, framework));
       } catch (uploadError) {
-        failures.push(`${file.name}: ${errorMessage(uploadError)}`);
+        failures.push(errorMessage(uploadError));
       } finally {
         window.clearInterval(timer);
+      }
+    } else {
+      for (const [index, file] of files.entries()) {
+        setUploadProgress({ current: index + 1, total: files.length, fileName: file.name, stepIndex: 0 });
+        const timer = window.setInterval(() => {
+          setUploadProgress((current) => current === null ? null : {
+            ...current,
+            stepIndex: Math.min(current.stepIndex + 1, PROCESSING_STEPS.length - 1),
+          });
+        }, 900);
+        try {
+          completedRuns.push(await uploadRun(selectedProject.id, file, framework));
+        } catch (uploadError) {
+          failures.push(`${file.name}: ${errorMessage(uploadError)}`);
+        } finally {
+          window.clearInterval(timer);
+        }
       }
     }
     setUploadProgress(null);
@@ -522,8 +566,13 @@ export default function App() {
       completedRuns.forEach((run) => rememberRun(run));
       const summaries = completedRuns.map((run) => selectedRunSummary(run));
       const periods = [...new Set(completedRuns.flatMap((run) => run.statements.map((statement) => statement.period)))].sort();
+      const sourceFiles = completedRuns.flatMap((run) =>
+        run.run.source_filenames && run.run.source_filenames.length > 0
+          ? run.run.source_filenames
+          : [run.run.source_filename],
+      );
       setUploadCompletion({
-        files: completedRuns.map((run) => run.run.source_filename),
+        files: sourceFiles,
         periods,
         passed: summaries.every((summary) => summary.passed),
         exceptionCount: summaries.reduce((count, summary) => count + summary.exceptionCount, 0),
@@ -638,11 +687,11 @@ export default function App() {
         ) : isBooting || isSelectingProject ? (
           <div className="workspace-loading glass-panel"><span className="button-spinner" /><div><strong>Opening workspace</strong><span>Loading project and saved run data…</span></div></div>
         ) : !activeRun ? (
-          <UploadCard busy={isUploading} onUpload={(files, framework) => { void handleUpload(files, framework); }} project={selectedProject} />
+          <UploadCard busy={isUploading} onUpload={(files, framework, merge) => { void handleUpload(files, framework, merge); }} project={selectedProject} />
         ) : (
           <div className="workspace-content">
             <section className="floating-run-header glass-panel">
-              <div className="run-identity"><div className="file-symbol">▤</div><div className="run-identity-copy"><span className="eyebrow">{selectedProject.entity_name}</span><h1>{activeRun.run.source_filename}</h1><span className="run-period-hint">{activeRun.statements.length > 0 ? `${new Set(activeRun.statements.map((statement) => statement.period)).size} reporting period${new Set(activeRun.statements.map((statement) => statement.period)).size === 1 ? "" : "s"}` : "Trial balance run"}</span></div></div>
+              <div className="run-identity"><div className="file-symbol">▤</div><div className="run-identity-copy"><span className="eyebrow">{selectedProject.entity_name}</span><h1>{activeRun.run.source_filename}</h1><span className="run-period-hint">{activeRun.statements.length > 0 ? `${new Set(activeRun.statements.map((statement) => statement.period)).size} reporting period${new Set(activeRun.statements.map((statement) => statement.period)).size === 1 ? "" : "s"}` : "Trial balance run"}{activeRun.run.source_filenames && activeRun.run.source_filenames.length > 1 ? ` · ${activeRun.run.source_filenames.length} files merged` : ""}</span>{activeRun.run.source_filenames && activeRun.run.source_filenames.length > 1 && <span className="merged-files-meta">{activeRun.run.source_filenames.join(" · ")}</span>}</div></div>
               <div className="run-header-controls">
                 {runSummary && <span className={runSummary.passed ? "status-pill pass overall-status" : "status-pill fail overall-status"}><span className="status-indicator" />{runSummary.passed ? "PASS" : "FAIL"}<span className="status-exception-count">{runSummary.exceptionCount} exceptions</span></span>}
                 <div className="framework-switcher"><span className="switcher-label">Framework</span><FrameworkSelect disabled={isRecomputing} onChange={(framework) => { void handleFrameworkChange(framework); }} value={activeRun.framework} /></div>

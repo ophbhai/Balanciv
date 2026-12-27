@@ -7,6 +7,7 @@ import {
   exportRunPowerBI,
 } from "./api";
 import type {
+  DisplayScale,
   ExportConfig,
   ExportFramework,
   ExportTarget,
@@ -77,11 +78,21 @@ interface SharedReportState {
 }
 
 interface ExcelPanelConfig extends SharedReportState {
+  includeDupontAnalysis: boolean;
+  includeWorkingCapital: boolean;
   includeExecutiveSummary: boolean;
   useLiveFormulas: boolean;
   numberFormatStyle: "indian" | "international";
   includePrintHeadersFooters: boolean;
   freezePanes: boolean;
+  includeYoyVariance: boolean;
+  includeCommonSize: boolean;
+  includeCharts: boolean;
+  wallStreetColorCoding: boolean;
+  displayScale: DisplayScale;
+  enableRowGrouping: boolean;
+  enableConditionalFormatting: boolean;
+  protectFormulas: boolean;
 }
 
 interface PowerBiPanelConfig extends SharedReportState {
@@ -132,6 +143,14 @@ const STATEMENT_META: Array<{
   },
 ];
 
+const DISPLAY_SCALE_OPTIONS: Array<{ value: DisplayScale; label: string }> = [
+  { value: "units", label: "Exact Units" },
+  { value: "thousands", label: "Thousands (K)" },
+  { value: "lakhs", label: "Lakhs" },
+  { value: "millions", label: "Millions (M)" },
+  { value: "crores", label: "Crores" },
+];
+
 const FRAMEWORK_OPTIONS: Array<{ value: ExportFramework; label: string }> = [
   { value: "IND_AS", label: "Ind AS · Schedule III" },
   { value: "US_GAAP", label: "US GAAP" },
@@ -177,6 +196,19 @@ function sanitizeBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+function sanitizeDisplayScale(value: unknown, fallback: DisplayScale): DisplayScale {
+  if (
+    value === "units" ||
+    value === "thousands" ||
+    value === "lakhs" ||
+    value === "millions" ||
+    value === "crores"
+  ) {
+    return value;
+  }
+  return fallback;
+}
+
 function sanitizeFramework(value: unknown, fallback: ExportFramework): ExportFramework {
   if (value === "IND_AS" || value === "US_GAAP" || value === "IFRS") return value;
   return fallback;
@@ -220,6 +252,8 @@ function buildInitialExcelConfig(
     includeRatios: sanitizeBoolean(stored?.includeRatios, true),
     includeChecks: sanitizeBoolean(stored?.includeChecks, true),
     includeAuditTrail: sanitizeBoolean(stored?.includeAuditTrail, true),
+    includeDupontAnalysis: sanitizeBoolean(stored?.includeDupontAnalysis, false),
+    includeWorkingCapital: sanitizeBoolean(stored?.includeWorkingCapital, false),
     includeExecutiveSummary: sanitizeBoolean(stored?.includeExecutiveSummary, true),
     useLiveFormulas: sanitizeBoolean(stored?.useLiveFormulas, true),
     numberFormatStyle:
@@ -228,6 +262,14 @@ function buildInitialExcelConfig(
         : defaultFormat,
     includePrintHeadersFooters: sanitizeBoolean(stored?.includePrintHeadersFooters, true),
     freezePanes: sanitizeBoolean(stored?.freezePanes, true),
+    includeYoyVariance: sanitizeBoolean(stored?.includeYoyVariance, true),
+    includeCommonSize: sanitizeBoolean(stored?.includeCommonSize, false),
+    includeCharts: sanitizeBoolean(stored?.includeCharts, true),
+    wallStreetColorCoding: sanitizeBoolean(stored?.wallStreetColorCoding, true),
+    displayScale: sanitizeDisplayScale(stored?.displayScale, "units"),
+    enableRowGrouping: sanitizeBoolean(stored?.enableRowGrouping, true),
+    enableConditionalFormatting: sanitizeBoolean(stored?.enableConditionalFormatting, true),
+    protectFormulas: sanitizeBoolean(stored?.protectFormulas, false),
     selectedLines: {
       pnl: storedLines ? sanitizeCodeList(storedLines.pnl, allPnl) : allPnl,
       balance_sheet: storedLines ? sanitizeCodeList(storedLines.balance_sheet, allBs) : allBs,
@@ -298,6 +340,8 @@ function listExcelTabs(config: ExcelPanelConfig): string[] {
   if (config.includeBalanceSheet) tabs.push("Balance Sheet");
   if (config.includeCashFlow) tabs.push("Cash Flow");
   if (config.includeRatios && config.selectedRatios.length > 0) tabs.push("Financial Ratios");
+  if (config.includeDupontAnalysis) tabs.push("DuPont Analysis");
+  if (config.includeWorkingCapital) tabs.push("Working Capital & CCC");
   if (config.includeChecks) tabs.push("Sanity Checks");
   if (config.includeAuditTrail) tabs.push("Audit Trail");
   return tabs;
@@ -660,10 +704,18 @@ export function ExportStudioModal({
         includeRatios: true,
         includeChecks: true,
         includeAuditTrail: true,
+        includeDupontAnalysis: true,
+        includeWorkingCapital: true,
         includeExecutiveSummary: true,
         useLiveFormulas: true,
         includePrintHeadersFooters: true,
         freezePanes: true,
+        includeYoyVariance: true,
+        includeCommonSize: true,
+        includeCharts: true,
+        wallStreetColorCoding: true,
+        enableRowGrouping: true,
+        enableConditionalFormatting: true,
         selectedLines: allLinesMap(),
         selectedRatios: allRatios,
       }));
@@ -704,6 +756,8 @@ export function ExportStudioModal({
         includeRatios: false,
         includeChecks: false,
         includeAuditTrail: false,
+        includeDupontAnalysis: false,
+        includeWorkingCapital: false,
         includeExecutiveSummary: false,
         selectedLines: { pnl: [], balance_sheet: [], cash_flow: [] },
         selectedRatios: [],
@@ -748,48 +802,60 @@ export function ExportStudioModal({
         includeRatios: true,
         includeChecks: true,
         includeAuditTrail: true,
+        includeDupontAnalysis: true,
+        includeWorkingCapital: true,
         includeExecutiveSummary: true,
         useLiveFormulas: true,
         includePrintHeadersFooters: true,
         freezePanes: true,
+        includeYoyVariance: true,
+        includeCommonSize: true,
+        includeCharts: true,
+        wallStreetColorCoding: true,
+        enableRowGrouping: true,
+        enableConditionalFormatting: true,
         selectedLines: allLines,
         selectedRatios: allRatios,
       }));
     } else if (preset === "investor_deck") {
-      const profitability = ratioCatalog
-        .filter((r) => r.category === "Profitability")
-        .map((r) => r.code);
       setExcelConfig((current) => ({
         ...current,
         periods: availablePeriods,
         includePnl: true,
         includeBalanceSheet: true,
-        includeCashFlow: false,
-        includeRatios: profitability.length > 0,
+        includeCashFlow: true,
+        includeRatios: allRatios.length > 0,
         includeChecks: false,
         includeAuditTrail: false,
+        includeDupontAnalysis: true,
+        includeWorkingCapital: false,
         includeExecutiveSummary: true,
+        includeCharts: true,
+        includeYoyVariance: true,
+        includeCommonSize: true,
+        wallStreetColorCoding: true,
         includePrintHeadersFooters: true,
-        selectedLines: { pnl: allLines.pnl, balance_sheet: allLines.balance_sheet, cash_flow: [] },
-        selectedRatios: profitability,
+        selectedLines: allLines,
+        selectedRatios: allRatios,
       }));
     } else if (preset === "bank_credit") {
-      const creditRatios = ratioCatalog
-        .filter((r) => r.category === "Liquidity" || r.category === "Leverage / Solvency")
-        .map((r) => r.code);
       setExcelConfig((current) => ({
         ...current,
         periods: availablePeriods,
-        includePnl: false,
+        includePnl: true,
         includeBalanceSheet: true,
         includeCashFlow: true,
-        includeRatios: creditRatios.length > 0,
+        includeRatios: allRatios.length > 0,
         includeChecks: true,
         includeAuditTrail: false,
+        includeDupontAnalysis: false,
+        includeWorkingCapital: true,
         includeExecutiveSummary: true,
+        includeCharts: true,
+        includeYoyVariance: true,
         includePrintHeadersFooters: true,
-        selectedLines: { pnl: [], balance_sheet: allLines.balance_sheet, cash_flow: allLines.cash_flow },
-        selectedRatios: creditRatios,
+        selectedLines: allLines,
+        selectedRatios: allRatios,
       }));
     } else if (preset === "audit_attention") {
       setExcelConfig((current) => ({
@@ -903,6 +969,8 @@ export function ExportStudioModal({
         exceptions: excelConfig.includeChecks,
         ledger_mapping: excelConfig.includeAuditTrail,
         audit_trail: excelConfig.includeAuditTrail,
+        dupont_analysis: excelConfig.includeDupontAnalysis,
+        working_capital: excelConfig.includeWorkingCapital,
       },
       selected_line_items: buildFilteredLineItems(excelConfig, statementCatalog),
       selected_ratios: excelConfig.includeRatios ? excelConfig.selectedRatios : [],
@@ -914,6 +982,14 @@ export function ExportStudioModal({
         freeze_panes: excelConfig.freezePanes,
         include_print_headers_footers: excelConfig.includePrintHeadersFooters,
         professional_sheet_names: true,
+        include_yoy_variance: excelConfig.includeYoyVariance,
+        include_common_size: excelConfig.includeCommonSize,
+        include_charts: excelConfig.includeCharts,
+        wall_street_color_coding: excelConfig.wallStreetColorCoding,
+        display_scale: excelConfig.displayScale,
+        enable_row_grouping: excelConfig.enableRowGrouping,
+        enable_conditional_formatting: excelConfig.enableConditionalFormatting,
+        protect_formulas: excelConfig.protectFormulas,
       },
       powerbi_options: {
         tables: [],
@@ -986,11 +1062,21 @@ export function ExportStudioModal({
             include_ratios: excelConfig.includeRatios && excelConfig.selectedRatios.length > 0,
             include_checks: excelConfig.includeChecks,
             include_audit_trail: excelConfig.includeAuditTrail,
+            include_dupont_analysis: excelConfig.includeDupontAnalysis,
+            include_working_capital: excelConfig.includeWorkingCapital,
             include_executive_summary: excelConfig.includeExecutiveSummary,
             use_live_formulas: excelConfig.useLiveFormulas,
             number_format_style: excelConfig.numberFormatStyle,
             include_print_headers_footers: excelConfig.includePrintHeadersFooters,
             freeze_panes: excelConfig.freezePanes,
+            include_yoy_variance: excelConfig.includeYoyVariance,
+            include_common_size: excelConfig.includeCommonSize,
+            include_charts: excelConfig.includeCharts,
+            wall_street_color_coding: excelConfig.wallStreetColorCoding,
+            display_scale: excelConfig.displayScale,
+            enable_row_grouping: excelConfig.enableRowGrouping,
+            enable_conditional_formatting: excelConfig.enableConditionalFormatting,
+            protect_formulas: excelConfig.protectFormulas,
             selected_line_items: buildFilteredLineItems(excelConfig, statementCatalog),
             selected_ratios: excelConfig.includeRatios ? excelConfig.selectedRatios : [],
             hide_zero_rows: excelConfig.hideZeroRows,
@@ -1377,6 +1463,50 @@ export function ExportStudioModal({
                           </motion.button>
                         )}
 
+                        {activePanel === "excel" && matches("dupont roe analysis margin turnover leverage equity multiplier") && (
+                          <motion.button
+                            aria-pressed={excelConfig.includeDupontAnalysis}
+                            className={excelConfig.includeDupontAnalysis ? "studio-option-card active" : "studio-option-card"}
+                            onClick={() =>
+                              setExcelConfig((current) => ({
+                                ...current,
+                                includeDupontAnalysis: !current.includeDupontAnalysis,
+                              }))
+                            }
+                            type="button"
+                            whileTap={TAP_SCALE}
+                          >
+                            <CheckboxMark checked={excelConfig.includeDupontAnalysis} />
+                            <span className="studio-option-copy">
+                              <strong>DuPont ROE Analysis</strong>
+                              <small>ROE breakdown into Margin × Turnover × Leverage</small>
+                            </span>
+                            <span className="studio-report-badge">DUPONT ANALYSIS</span>
+                          </motion.button>
+                        )}
+
+                        {activePanel === "excel" && matches("working capital ccc dso dio dpo cash conversion cycle nwc") && (
+                          <motion.button
+                            aria-pressed={excelConfig.includeWorkingCapital}
+                            className={excelConfig.includeWorkingCapital ? "studio-option-card active" : "studio-option-card"}
+                            onClick={() =>
+                              setExcelConfig((current) => ({
+                                ...current,
+                                includeWorkingCapital: !current.includeWorkingCapital,
+                              }))
+                            }
+                            type="button"
+                            whileTap={TAP_SCALE}
+                          >
+                            <CheckboxMark checked={excelConfig.includeWorkingCapital} />
+                            <span className="studio-option-copy">
+                              <strong>Working Capital &amp; CCC</strong>
+                              <small>NWC, DSO, DIO, DPO &amp; Cash Conversion Cycle</small>
+                            </span>
+                            <span className="studio-report-badge">WORKING CAPITAL</span>
+                          </motion.button>
+                        )}
+
                         {activePanel === "excel" && matches("executive summary cover sheet kpi") && (
                           <motion.button
                             aria-pressed={excelConfig.includeExecutiveSummary}
@@ -1621,111 +1751,289 @@ export function ExportStudioModal({
                     </div>
                     <div className="studio-card-content">
                       {activePanel === "excel" ? (
-                        <div className="studio-option-grid">
-                          {matches("executive cover summary sheet kpi") && (
-                            <motion.button
-                              aria-pressed={excelConfig.includeExecutiveSummary}
-                              className={excelConfig.includeExecutiveSummary ? "studio-option-card active" : "studio-option-card"}
-                              onClick={() =>
-                                setExcelConfig((current) => ({
-                                  ...current,
-                                  includeExecutiveSummary: !current.includeExecutiveSummary,
-                                }))
-                              }
-                              type="button"
-                              whileTap={TAP_SCALE}
-                            >
-                              <CheckboxMark checked={excelConfig.includeExecutiveSummary} />
-                              <span className="studio-option-copy">
-                                <strong>Executive Cover / Summary</strong>
-                                <small>Company header, framework, audit status, and linked KPI block</small>
-                              </span>
-                            </motion.button>
-                          )}
-                          {matches("live excel formulas dynamic") && (
-                            <motion.button
-                              aria-pressed={excelConfig.useLiveFormulas}
-                              className={excelConfig.useLiveFormulas ? "studio-option-card active" : "studio-option-card"}
-                              onClick={() =>
-                                setExcelConfig((current) => ({
-                                  ...current,
-                                  useLiveFormulas: !current.useLiveFormulas,
-                                }))
-                              }
-                              type="button"
-                              whileTap={TAP_SCALE}
-                            >
-                              <CheckboxMark checked={excelConfig.useLiveFormulas} />
-                              <span className="studio-option-copy">
-                                <strong>Live Excel Formulas</strong>
-                                <small>Dynamic formulas where tabs exist; exact Decimal fallback when deselected</small>
-                              </span>
-                            </motion.button>
-                          )}
-                          {matches("print headers footers page setup landscape") && (
-                            <motion.button
-                              aria-pressed={excelConfig.includePrintHeadersFooters}
-                              className={excelConfig.includePrintHeadersFooters ? "studio-option-card active" : "studio-option-card"}
-                              onClick={() =>
-                                setExcelConfig((current) => ({
-                                  ...current,
-                                  includePrintHeadersFooters: !current.includePrintHeadersFooters,
-                                }))
-                              }
-                              type="button"
-                              whileTap={TAP_SCALE}
-                            >
-                              <CheckboxMark checked={excelConfig.includePrintHeadersFooters} />
-                              <span className="studio-option-copy">
-                                <strong>Print Headers &amp; Footers</strong>
-                                <small>Company/sheet/period top header &amp; confidential Page X of Y footer</small>
-                              </span>
-                            </motion.button>
-                          )}
-                          {matches("freeze panes headers lock") && (
-                            <motion.button
-                              aria-pressed={excelConfig.freezePanes}
-                              className={excelConfig.freezePanes ? "studio-option-card active" : "studio-option-card"}
-                              onClick={() =>
-                                setExcelConfig((current) => ({
-                                  ...current,
-                                  freezePanes: !current.freezePanes,
-                                }))
-                              }
-                              type="button"
-                              whileTap={TAP_SCALE}
-                            >
-                              <CheckboxMark checked={excelConfig.freezePanes} />
-                              <span className="studio-option-copy">
-                                <strong>Freeze Panes</strong>
-                                <small>Lock table headers and statement labels while scrolling</small>
-                              </span>
-                            </motion.button>
-                          )}
-                          {matches("number format indian international") && (
-                            <div className="studio-format-control">
-                              <span className="studio-field-label">Number format</span>
-                              <GlassSegmentedControl<"indian" | "international">
-                                ariaLabel="Number format style"
-                                onChange={(style) =>
-                                  setExcelConfig((current) => ({
-                                    ...current,
-                                    numberFormatStyle: style,
-                                  }))
-                                }
-                                options={[
-                                  { value: "indian", label: "Indian (##,##,##0)" },
-                                  { value: "international", label: "International (#,##0)" },
-                                ]}
-                                role="radiogroup"
-                                size="sm"
-                                value={excelConfig.numberFormatStyle}
-                              />
+                        <>
+                          <div className="studio-option-group">
+                            <span className="studio-option-group-label">Analytical Columns</span>
+                            <div className="studio-option-grid grid-2col">
+                              {matches("yoy variance change percent delta") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.includeYoyVariance}
+                                  className={excelConfig.includeYoyVariance ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      includeYoyVariance: !current.includeYoyVariance,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.includeYoyVariance} />
+                                  <span className="studio-option-copy">
+                                    <strong>YoY Variance (Δ &amp; %)</strong>
+                                    <small>Adds change &amp; % columns on 2+ period statements</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("common size percent of revenue assets vertical") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.includeCommonSize}
+                                  className={excelConfig.includeCommonSize ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      includeCommonSize: !current.includeCommonSize,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.includeCommonSize} />
+                                  <span className="studio-option-copy">
+                                    <strong>Common-Size (% of Rev / Assets)</strong>
+                                    <small>Vertical IFERROR % columns on P&amp;L &amp; Balance Sheet</small>
+                                  </span>
+                                </motion.button>
+                              )}
                             </div>
-                          )}
-                        </div>
+                          </div>
+
+                          <div className="studio-option-group">
+                            <span className="studio-option-group-label">Visuals &amp; Institutional Styling</span>
+                            <div className="studio-option-grid grid-2col">
+                              {matches("executive cover summary sheet kpi") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.includeExecutiveSummary}
+                                  className={excelConfig.includeExecutiveSummary ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      includeExecutiveSummary: !current.includeExecutiveSummary,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.includeExecutiveSummary} />
+                                  <span className="studio-option-copy">
+                                    <strong>Executive Cover / Summary</strong>
+                                    <small>Company header, framework, audit status, and linked KPI block</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("embedded excel charts bar line performance margin") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.includeCharts}
+                                  className={excelConfig.includeCharts ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      includeCharts: !current.includeCharts,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.includeCharts} />
+                                  <span className="studio-option-copy">
+                                    <strong>Embedded Excel Charts</strong>
+                                    <small>
+                                      {excelConfig.includeExecutiveSummary
+                                        ? "Native openpyxl performance & margin charts on Cover tab"
+                                        : "Enable Executive Summary tab to display embedded charts"}
+                                    </small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("wall street color coding blue black green font") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.wallStreetColorCoding}
+                                  className={excelConfig.wallStreetColorCoding ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      wallStreetColorCoding: !current.wallStreetColorCoding,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.wallStreetColorCoding} />
+                                  <span className="studio-option-copy">
+                                    <strong>Wall Street Color Coding</strong>
+                                    <small>Blue inputs · Black formulas · Green cross-sheet links</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("conditional formatting yoy positive negative pass fail") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.enableConditionalFormatting}
+                                  className={excelConfig.enableConditionalFormatting ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      enableConditionalFormatting: !current.enableConditionalFormatting,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.enableConditionalFormatting} />
+                                  <span className="studio-option-copy">
+                                    <strong>Conditional Formatting</strong>
+                                    <small>Green/rose YoY % cues and PASS/FAIL status highlights</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="studio-option-group">
+                            <span className="studio-option-group-label">Formulas, Scale &amp; Layout</span>
+                            <div className="studio-option-grid grid-2col">
+                              {matches("live excel formulas dynamic") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.useLiveFormulas}
+                                  className={excelConfig.useLiveFormulas ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      useLiveFormulas: !current.useLiveFormulas,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.useLiveFormulas} />
+                                  <span className="studio-option-copy">
+                                    <strong>Live Excel Formulas</strong>
+                                    <small>Dynamic formulas where tabs exist; exact Decimal fallback otherwise</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("print headers footers page setup landscape") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.includePrintHeadersFooters}
+                                  className={excelConfig.includePrintHeadersFooters ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      includePrintHeadersFooters: !current.includePrintHeadersFooters,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.includePrintHeadersFooters} />
+                                  <span className="studio-option-copy">
+                                    <strong>Print Headers &amp; Footers</strong>
+                                    <small>Company/sheet/period top header &amp; confidential Page X of Y footer</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("freeze panes headers lock") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.freezePanes}
+                                  className={excelConfig.freezePanes ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      freezePanes: !current.freezePanes,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.freezePanes} />
+                                  <span className="studio-option-copy">
+                                    <strong>Freeze Panes</strong>
+                                    <small>Lock table headers and statement labels while scrolling</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("collapsible row groups outline level") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.enableRowGrouping}
+                                  className={excelConfig.enableRowGrouping ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      enableRowGrouping: !current.enableRowGrouping,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.enableRowGrouping} />
+                                  <span className="studio-option-copy">
+                                    <strong>Collapsible Row Groups</strong>
+                                    <small>Excel outline levels on detail rows &amp; Audit Trail</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("protect formula cells lock sheet") && (
+                                <motion.button
+                                  aria-pressed={excelConfig.protectFormulas}
+                                  className={excelConfig.protectFormulas ? "studio-option-card active" : "studio-option-card"}
+                                  onClick={() =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      protectFormulas: !current.protectFormulas,
+                                    }))
+                                  }
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  <CheckboxMark checked={excelConfig.protectFormulas} />
+                                  <span className="studio-option-copy">
+                                    <strong>Protect Formula Cells</strong>
+                                    <small>Locks formula cells while keeping filters &amp; inputs editable</small>
+                                  </span>
+                                </motion.button>
+                              )}
+                              {matches("display scale exact units thousands lakhs millions crores") && (
+                                <div className="studio-scale-control">
+                                  <span className="studio-field-label">Display scale</span>
+                                  <GlassSelect
+                                    ariaLabel="Excel monetary display scale"
+                                    className="framework-select"
+                                    onChange={(value) =>
+                                      setExcelConfig((current) => ({
+                                        ...current,
+                                        displayScale: value as DisplayScale,
+                                      }))
+                                    }
+                                    options={DISPLAY_SCALE_OPTIONS}
+                                    value={excelConfig.displayScale}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                            {matches("number format indian international") && (
+                              <div className="studio-format-control">
+                                <span className="studio-field-label">Number format</span>
+                                <GlassSegmentedControl<"indian" | "international">
+                                  ariaLabel="Number format style"
+                                  onChange={(style) =>
+                                    setExcelConfig((current) => ({
+                                      ...current,
+                                      numberFormatStyle: style,
+                                    }))
+                                  }
+                                  options={[
+                                    { value: "indian", label: "Indian (##,##,##0)" },
+                                    { value: "international", label: "International (#,##0)" },
+                                  ]}
+                                  role="radiogroup"
+                                  size="sm"
+                                  value={excelConfig.numberFormatStyle}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </>
                       ) : (
-                        <div className="studio-option-grid">
+                        <div className="studio-option-grid grid-2col">
                           {matches("star schema dimensions dim_accounts dim_periods dim_statement_lines") && (
                             <motion.button
                               aria-pressed={powerBiConfig.includeStarSchemaDims}
@@ -1920,11 +2228,13 @@ export function ExportStudioModal({
                               excelConfig.numberFormatStyle === "indian"
                                 ? "Indian format"
                                 : "International format",
+                              DISPLAY_SCALE_OPTIONS.find((d) => d.value === excelConfig.displayScale)?.label ?? "Exact Units",
                               excelConfig.useLiveFormulas ? "Live formulas" : "Exact values",
-                              excelConfig.includePrintHeadersFooters
-                                ? "Print headers & footers"
-                                : "No print headers",
-                              excelConfig.freezePanes ? "Freeze panes" : "No freeze panes",
+                              excelConfig.includeYoyVariance ? "YoY Variance" : "No YoY",
+                              excelConfig.includeCommonSize ? "Common-Size" : "No Common-Size",
+                              excelConfig.includeCharts ? "Charts" : "No charts",
+                              excelConfig.wallStreetColorCoding ? "Wall St colors" : "Neutral colors",
+                              excelConfig.protectFormulas ? "Protected formulas" : "Editable sheets",
                             ].join(" · ")
                           : [
                               powerBiConfig.includeStarSchemaDims

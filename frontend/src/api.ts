@@ -13,6 +13,7 @@ export interface RunMetadata {
   id: string;
   project_id: string;
   source_filename: string;
+  source_filenames?: string[];
   file_type: string;
   framework: Framework;
   created_at: string;
@@ -261,6 +262,26 @@ export function uploadRun(projectId: string, file: File, framework: Framework): 
   });
 }
 
+export function uploadMergedRun(
+  projectId: string,
+  files: File[],
+  framework: Framework,
+  runName?: string,
+): Promise<RunSnapshot> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file);
+  }
+  form.append("framework", framework);
+  if (runName && runName.trim().length > 0) {
+    form.append("run_name", runName.trim());
+  }
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/runs/merged`, {
+    method: "POST",
+    body: form,
+  });
+}
+
 export function getRun(runId: string): Promise<RunSnapshot> {
   return requestJson(`/api/runs/${encodeURIComponent(runId)}`);
 }
@@ -311,6 +332,7 @@ export type ExportTarget = "excel" | "powerbi" | "both";
 export type ExportFramework = "IND_AS" | "US_GAAP" | "IFRS";
 export type StatementKey = "pnl" | "balance_sheet" | "cash_flow";
 export type NumberFormatStyle = "INDIAN" | "INTERNATIONAL";
+export type DisplayScale = "units" | "thousands" | "lakhs" | "millions" | "crores";
 export type PowerBITable =
   | "fact_statements"
   | "fact_pnl"
@@ -332,6 +354,8 @@ export interface IncludeSections {
   exceptions: boolean;
   ledger_mapping: boolean;
   audit_trail: boolean;
+  dupont_analysis?: boolean;
+  working_capital?: boolean;
 }
 
 export interface ExcelOptions {
@@ -341,6 +365,14 @@ export interface ExcelOptions {
   freeze_panes: boolean;
   include_print_headers_footers?: boolean;
   professional_sheet_names?: boolean;
+  include_yoy_variance?: boolean;
+  include_common_size?: boolean;
+  include_charts?: boolean;
+  wall_street_color_coding?: boolean;
+  display_scale?: DisplayScale;
+  enable_row_grouping?: boolean;
+  enable_conditional_formatting?: boolean;
+  protect_formulas?: boolean;
 }
 
 export interface PowerBIOptions {
@@ -374,11 +406,21 @@ export interface ExcelExportConfigPayload {
   include_ratios: boolean;
   include_checks: boolean;
   include_audit_trail: boolean;
+  include_dupont_analysis: boolean;
+  include_working_capital: boolean;
   include_executive_summary: boolean;
   use_live_formulas: boolean;
   number_format_style: "indian" | "international";
   include_print_headers_footers: boolean;
   freeze_panes: boolean;
+  include_yoy_variance: boolean;
+  include_common_size: boolean;
+  include_charts: boolean;
+  wall_street_color_coding: boolean;
+  display_scale: DisplayScale;
+  enable_row_grouping: boolean;
+  enable_conditional_formatting: boolean;
+  protect_formulas: boolean;
   selected_line_items: Partial<Record<StatementKey, string[]>>;
   selected_ratios: string[];
   hide_zero_rows: boolean;

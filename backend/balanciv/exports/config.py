@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -22,6 +23,21 @@ ExportTarget = Literal["excel", "powerbi", "both"]
 ExportFramework = Literal["IND_AS", "IND_AS_SCH_III", "US_GAAP", "IFRS"]
 StatementKey = Literal["pnl", "balance_sheet", "cash_flow"]
 NumberFormatStyle = Literal["INDIAN", "INTERNATIONAL"]
+DisplayScale = Literal["units", "thousands", "lakhs", "millions", "crores"]
+DISPLAY_SCALE_DIVISORS: Mapping[DisplayScale, Decimal] = {
+    "units": Decimal("1"),
+    "thousands": Decimal("1000"),
+    "lakhs": Decimal("100000"),
+    "millions": Decimal("1000000"),
+    "crores": Decimal("10000000"),
+}
+DISPLAY_SCALE_LABELS: Mapping[DisplayScale, str] = {
+    "units": "Units",
+    "thousands": "Thousands",
+    "lakhs": "Lakhs",
+    "millions": "Millions",
+    "crores": "Crores",
+}
 PowerBITable = Literal[
     "fact_statements",
     "fact_pnl",
@@ -65,6 +81,8 @@ class IncludeSections(BaseModel):
     exceptions: bool = True
     ledger_mapping: bool = True
     audit_trail: bool = True
+    dupont_analysis: bool = False
+    working_capital: bool = False
 
     def statement_enabled(self, key: StatementKey) -> bool:
         """Return whether a statement key is enabled."""
@@ -86,6 +104,8 @@ class IncludeSections(BaseModel):
                 self.exceptions,
                 self.ledger_mapping,
                 self.audit_trail,
+                self.dupont_analysis,
+                self.working_capital,
             )
         )
 
@@ -101,6 +121,14 @@ class ExcelOptions(BaseModel):
     freeze_panes: bool = True
     include_print_headers_footers: bool = True
     professional_sheet_names: bool = False
+    include_yoy_variance: bool = False
+    include_common_size: bool = False
+    include_charts: bool = False
+    wall_street_color_coding: bool = False
+    display_scale: DisplayScale = "units"
+    enable_row_grouping: bool = False
+    enable_conditional_formatting: bool = False
+    protect_formulas: bool = False
 
 
 class PowerBIOptions(BaseModel):
@@ -182,6 +210,16 @@ class ExcelExportConfig(BaseModel):
     number_format_style: Literal["indian", "international"] = "indian"
     include_print_headers_footers: bool = True
     freeze_panes: bool = True
+    include_dupont_analysis: bool = False
+    include_working_capital: bool = False
+    include_yoy_variance: bool = True
+    include_common_size: bool = False
+    include_charts: bool = True
+    wall_street_color_coding: bool = True
+    display_scale: DisplayScale = "units"
+    enable_row_grouping: bool = True
+    enable_conditional_formatting: bool = True
+    protect_formulas: bool = False
     selected_line_items: dict[StatementKey, list[str]] = Field(default_factory=dict)
     selected_ratios: list[str] = Field(default_factory=list)
     hide_zero_rows: bool = False
@@ -201,6 +239,8 @@ class ExcelExportConfig(BaseModel):
                 exceptions=self.include_checks,
                 ledger_mapping=self.include_audit_trail,
                 audit_trail=self.include_audit_trail,
+                dupont_analysis=self.include_dupont_analysis,
+                working_capital=self.include_working_capital,
             ),
             selected_line_items=self.selected_line_items,
             selected_ratios=self.selected_ratios,
@@ -214,6 +254,14 @@ class ExcelExportConfig(BaseModel):
                 freeze_panes=self.freeze_panes,
                 include_print_headers_footers=self.include_print_headers_footers,
                 professional_sheet_names=True,
+                include_yoy_variance=self.include_yoy_variance,
+                include_common_size=self.include_common_size,
+                include_charts=self.include_charts,
+                wall_street_color_coding=self.wall_street_color_coding,
+                display_scale=self.display_scale,
+                enable_row_grouping=self.enable_row_grouping,
+                enable_conditional_formatting=self.enable_conditional_formatting,
+                protect_formulas=self.protect_formulas,
             ),
         )
 

@@ -27,7 +27,12 @@ from balanciv.api.serialization import to_json_value
 from balanciv.db import Database
 from balanciv.db.database import ProjectRecord, RunRecord
 from balanciv.engine.export import export_xlsx
-from balanciv.engine.ingest import ingest_file
+from balanciv.engine.ingest import (
+    MergedSourceFile,
+    MergeValidationError,
+    ingest_file,
+    ingest_merged_files,
+)
 from balanciv.engine.mapping import (
     ACCOUNT_ALIASES,
     CANONICAL_LINE_ITEMS,
@@ -239,6 +244,58 @@ def _allocations_to_db(
     }
 
 
+def _safe_download_stem(filename: str) -> str:
+    raw = Path(filename).stem if Path(filename).suffix else filename
+    cleaned = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "-" for ch in raw.strip())
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return cleaned.strip("-_") or "balanciv-run"
+
+
+def _pack_merged_archive(files: list[MergedSourceFile]) -> bytes:
+    """Persist multiple source files deterministically inside one SQLite BLOB archive."""
+    manifest_entries: list[dict[str, str]] = []
+    buffer = BytesIO()
+    with ZipFile(buffer, mode="w", compression=ZIP_DEFLATED) as archive:
+        for index, source in enumerate(files):
+            archive_name = f"files/{index:03d}_{source.filename}"
+            archive.writestr(archive_name, source.content)
+            manifest_entries.append(
+                {"filename": source.filename, "archive_name": archive_name}
+            )
+        archive.writestr(
+            "manifest.json",
+            json.dumps(
+                {"format": "balanciv-merged-v1", "files": manifest_entries},
+                ensure_ascii=False,
+            ).encode("utf-8"),
+        )
+    return buffer.getvalue()
+
+
+def _unpack_merged_archive(raw_bytes: bytes) -> list[MergedSourceFile]:
+    """Reconstruct ordered MergedSourceFile entries from a persisted merged run BLOB."""
+    with ZipFile(BytesIO(raw_bytes), mode="r") as archive:
+        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        entries = manifest.get("files", [])
+        return [
+            MergedSourceFile(
+                filename=str(entry["filename"]),
+                content=archive.read(str(entry["archive_name"])),
+            )
+            for entry in entries
+        ]
+
+
+def _merged_source_filenames(record: RunRecord) -> list[str]:
+    if record["file_type"] != "merged":
+        return [record["source_filename"]]
+    try:
+        return [entry.filename for entry in _unpack_merged_archive(record["raw_input_bytes"])]
+    except (BadZipFile, KeyError, json.JSONDecodeError):
+        return [record["source_filename"]]
+
+
 def _process_run(
     raw_input_bytes: bytes,
     *,
@@ -246,12 +303,18 @@ def _process_run(
     framework: AccountingFramework,
     overrides: dict[str, str],
     allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
+    source_files: list[MergedSourceFile] | None = None,
 ) -> PipelineResult:
     """Run ingestion, mapping, statements, checks, and ratios through the engine."""
-    with tempfile.TemporaryDirectory(prefix="balanciv-run-") as temporary_directory:
-        input_path = Path(temporary_directory) / source_filename
-        input_path.write_bytes(raw_input_bytes)
-        ingested_rows, ingestion_exceptions = ingest_file(input_path)
+    if source_files is not None:
+        merged = ingest_merged_files(source_files)
+        ingested_rows = list(merged.rows)
+        ingestion_exceptions = list(merged.exceptions)
+    else:
+        with tempfile.TemporaryDirectory(prefix="balanciv-run-") as temporary_directory:
+            input_path = Path(temporary_directory) / source_filename
+            input_path.write_bytes(raw_input_bytes)
+            ingested_rows, ingestion_exceptions = ingest_file(input_path)
 
     original_rows = tuple(ingested_rows)
     if not original_rows:
@@ -436,12 +499,34 @@ def _result_json(result: PipelineResult, *, framework: AccountingFramework) -> s
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+def _process_run_record(
+    record: RunRecord,
+    *,
+    framework: AccountingFramework,
+    allocations: dict[str, tuple[MappingAllocation, ...]],
+) -> PipelineResult:
+    source_files = (
+        _unpack_merged_archive(record["raw_input_bytes"])
+        if record["file_type"] == "merged"
+        else None
+    )
+    return _process_run(
+        record["raw_input_bytes"],
+        source_filename=record["source_filename"],
+        framework=framework,
+        overrides={},
+        allocations=allocations,
+        source_files=source_files,
+    )
+
+
 def _public_run(record: RunRecord) -> dict[str, Any]:
     snapshot = json.loads(record["result_json"])
     snapshot["run"] = {
         "id": record["id"],
         "project_id": record["project_id"],
         "source_filename": record["source_filename"],
+        "source_filenames": _merged_source_filenames(record),
         "file_type": record["file_type"],
         "framework": record["framework"],
         "created_at": record["created_at"],
@@ -710,6 +795,95 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         )
         return _public_run(record)
 
+    @app.post("/api/projects/{project_id}/runs/merged", status_code=201)
+    async def upload_merged_run(
+        project_id: str,
+        request: Request,
+        files: Annotated[list[UploadFile], File()],
+        framework: Annotated[AccountingFramework | None, Form()] = None,
+        run_name: Annotated[str | None, Form()] = None,
+    ) -> dict[str, Any]:
+        database: Database = request.app.state.database
+        project = database.get_project(project_id)
+        if project is None:
+            raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Project {project_id!r} was not found.")
+        if len(files) < 2:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail="At least 2 trial balance files are required for a merged report.",
+            )
+        merged_sources: list[MergedSourceFile] = []
+        for upload in files:
+            raw_name = (upload.filename or "").replace("\\", "/").rsplit("/", maxsplit=1)[-1]
+            if raw_name.strip() in {"", ".", ".."}:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail="Each uploaded file must have a valid filename.",
+                )
+            ext = Path(raw_name).suffix.casefold()
+            if ext not in {".csv", ".xlsx", ".xml"}:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Unsupported file extension for {raw_name!r}. "
+                        "Supported extensions are .csv, .xlsx, and .xml."
+                    ),
+                )
+            content = await upload.read()
+            if not content:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail=f"Uploaded file {raw_name!r} is empty.",
+                )
+            merged_sources.append(MergedSourceFile(filename=raw_name, content=content))
+
+        selected_framework = framework or AccountingFramework(project["default_framework"])
+        cleaned_name = (run_name or "").strip()[:160]
+        if not cleaned_name:
+            if len(merged_sources) == 2:
+                cleaned_name = (
+                    f"{Path(merged_sources[0].filename).stem} + "
+                    f"{Path(merged_sources[1].filename).stem}"
+                )
+            else:
+                cleaned_name = (
+                    f"{Path(merged_sources[0].filename).stem} + "
+                    f"{len(merged_sources) - 1} more"
+                )
+        packed_bytes = _pack_merged_archive(merged_sources)
+        try:
+            result = _process_run(
+                packed_bytes,
+                source_filename=cleaned_name,
+                framework=selected_framework,
+                overrides={},
+                source_files=merged_sources,
+            )
+        except (
+            MergeValidationError,
+            ValueError,
+            OSError,
+            KeyError,
+            BadZipFile,
+            InvalidFileException,
+            ElementTree.ParseError,
+        ) as exc:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail=f"Could not merge trial balance files: {exc}",
+            ) from exc
+
+        snapshot = _result_json(result, framework=selected_framework)
+        record = database.create_run(
+            project_id=project_id,
+            source_filename=cleaned_name,
+            file_type="merged",
+            framework=selected_framework.value,
+            raw_input_bytes=packed_bytes,
+            result_json=snapshot,
+        )
+        return _public_run(record)
+
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str, request: Request) -> dict[str, Any]:
         database: Database = request.app.state.database
@@ -732,11 +906,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         allocations.update(requested)
         framework = AccountingFramework(record["framework"])
         try:
-            result = _process_run(
-                record["raw_input_bytes"],
-                source_filename=record["source_filename"],
+            result = _process_run_record(
+                record,
                 framework=framework,
-                overrides={},
                 allocations=allocations,
             )
         except (
@@ -773,11 +945,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
         allocations = _allocations_from_db(database.get_mapping_allocations(run_id))
         try:
-            result = _process_run(
-                record["raw_input_bytes"],
-                source_filename=record["source_filename"],
+            result = _process_run_record(
+                record,
                 framework=payload.framework,
-                overrides={},
                 allocations=allocations,
             )
         except (
@@ -808,11 +978,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         framework = AccountingFramework(record["framework"])
         allocations = _allocations_from_db(database.get_mapping_allocations(run_id))
         try:
-            result = _process_run(
-                record["raw_input_bytes"],
-                source_filename=record["source_filename"],
+            result = _process_run_record(
+                record,
                 framework=framework,
-                overrides={},
                 allocations=allocations,
             )
             with tempfile.TemporaryDirectory(prefix="balanciv-export-") as temporary_directory:
@@ -843,7 +1011,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             headers={
                 "Content-Disposition": (
                     "attachment; filename=\""
-                    f"{Path(record['source_filename']).stem}-report.xlsx\""
+                    f"{_safe_download_stem(record['source_filename'])}-report.xlsx\""
                 )
             },
         )
@@ -855,11 +1023,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     ) -> ExportContext:
         allocations = _allocations_from_db(database.get_mapping_allocations(record["id"]))
         project = database.get_project(record["project_id"])
-        result = _process_run(
-            record["raw_input_bytes"],
-            source_filename=record["source_filename"],
+        result = _process_run_record(
+            record,
             framework=framework,
-            overrides={},
             allocations=allocations,
         )
         return ExportContext(
@@ -899,7 +1065,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 HTTPStatus.UNPROCESSABLE_ENTITY,
                 detail=f"Could not export custom Excel workbook: {exc}",
             ) from exc
-        stem = Path(record["source_filename"]).stem
+        stem = _safe_download_stem(record["source_filename"])
         return StreamingResponse(
             BytesIO(workbook_bytes),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -932,7 +1098,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 HTTPStatus.UNPROCESSABLE_ENTITY,
                 detail=f"Could not export Power BI pack: {exc}",
             ) from exc
-        stem = Path(record["source_filename"]).stem
+        stem = _safe_download_stem(record["source_filename"])
         return StreamingResponse(
             BytesIO(zip_bytes),
             media_type="application/zip",
@@ -976,7 +1142,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 detail=f"Could not export combined bundle: {exc}",
             ) from exc
 
-        stem = Path(record["source_filename"]).stem
+        stem = _safe_download_stem(record["source_filename"])
         safe_entity = "".join(
             ch if ch.isalnum() or ch in {"-", "_"} else "_"
             for ch in excel_context.entity_name.strip()
