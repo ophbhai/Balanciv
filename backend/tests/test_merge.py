@@ -21,7 +21,7 @@ from balanciv.engine.ingest import (
     ingest_merged_files,
 )
 from balanciv.engine.ingest import merge as merge_module
-from balanciv.engine.model import LedgerRow, SourceRef, ledger_row_from_text
+from balanciv.engine.model import SourceRef, ledger_row_from_text
 from balanciv.engine.money import Currency, Scale
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -209,7 +209,7 @@ def test_engine_merge_rejects_invalid_inputs_and_scale_mismatch(
     # Simulate conflicting scale units (UNITS vs LAKHS) cleanly.
     def _fake_ingest(
         source: MergedSourceFile, *, temp_root: Path, index: int
-    ) -> tuple[list[LedgerRow], list[Any]]:
+    ) -> merge_module.IngestResult:
         del temp_root
         scale = Scale.UNITS if index == 0 else Scale.LAKHS
         row = ledger_row_from_text(
@@ -222,7 +222,13 @@ def test_engine_merge_rejects_invalid_inputs_and_scale_mismatch(
             currency=Currency.INR,
             scale=scale,
         )
-        return [row], []
+        return merge_module.IngestResult(
+            rows=(row,),
+            exceptions=(),
+            source_format="CSV",
+            document_mode="TRIAL_BALANCE",
+            detected_scale=scale,
+        )
 
     monkeypatch.setattr(merge_module, "_ingest_single_source", _fake_ingest)
     with pytest.raises(MergeValidationError, match="Conflicting scale units"):

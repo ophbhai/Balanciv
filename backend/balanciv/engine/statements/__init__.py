@@ -23,7 +23,11 @@ def build_statements(
     *,
     framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III,
     period: str,
+    interest_in_financing: bool | None = None,
     allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
+    document_mode: str = "TRIAL_BALANCE",
+    ingestion_failed: bool = False,
+    is_single_period: bool = False,
 ) -> tuple[Statement, Statement, Statement, list[CheckResult], list[AuditException]]:
     """Build all three statements for ``period`` and run deterministic checks."""
     pnl, pnl_exceptions = build_pnl(
@@ -41,10 +45,19 @@ def build_statements(
         framework=framework,
         period=period,
         current_period_pat=pnl["NET_PROFIT"],
+        interest_in_financing=interest_in_financing,
         allocations=allocations,
     )
     check_results = run_checks(
-        rows, pnl=pnl, bs=bs, cf=cf, framework=framework, allocations=allocations
+        rows,
+        pnl=pnl,
+        bs=bs,
+        cf=cf,
+        framework=framework,
+        allocations=allocations,
+        document_mode=document_mode,
+        ingestion_failed=ingestion_failed,
+        is_single_period=is_single_period,
     )
 
     all_exceptions: list[AuditException] = []

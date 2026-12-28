@@ -1,0 +1,3645 @@
+{
+  "schema_version": "1.0",
+  "items": [
+    {
+      "file": "stmt_01_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #1 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "2",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "125,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "11",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "5,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "130,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "10,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_02_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #2 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "3",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "250,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "12",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "10,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "260,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "20,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_03_unruled.png",
+      "ground_truth": {
+        "style": "unruled",
+        "title": "Statement of Profit and Loss #3 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "4",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "375,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "13",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "15,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "390,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "30,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_04_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #4 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "5",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "500,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "14",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "20,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "520,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "40,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_05_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #5 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "6",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "625,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "15",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "25,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "650,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "50,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_06_unruled.png",
+      "ground_truth": {
+        "style": "unruled",
+        "title": "Statement of Profit and Loss #6 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "7",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "750,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "16",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "30,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "780,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "60,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_07_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #7 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "875,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "17",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "35,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "910,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "70,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_08_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #8 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "9",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,000,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "18",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "40,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,040,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "80,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_09_unruled.png",
+      "ground_truth": {
+        "style": "unruled",
+        "title": "Statement of Profit and Loss #9 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "10",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,125,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "19",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "45,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,170,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "90,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_10_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #10 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "11",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,250,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "20",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "50,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,300,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "100,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_11_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #11 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "12",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,375,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "21",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "55,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,430,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "110,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_12_unruled.png",
+      "ground_truth": {
+        "style": "unruled",
+        "title": "Statement of Profit and Loss #12 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "13",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,500,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "22",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "60,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,560,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "120,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_13_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #13 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "14",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,625,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "23",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "65,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,690,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "130,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_14_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #14 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "15",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,750,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "24",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "70,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,820,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "140,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_15_unruled.png",
+      "ground_truth": {
+        "style": "unruled",
+        "title": "Statement of Profit and Loss #15 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "16",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "1,875,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "25",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "75,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "1,950,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "150,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_16_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #16 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "17",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "2,000,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "26",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "80,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "2,080,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "160,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_17_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #17 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "18",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "2,125,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "27",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "85,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "2,210,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "170,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_18_unruled.png",
+      "ground_truth": {
+        "style": "unruled",
+        "title": "Statement of Profit and Loss #18 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "19",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "2,250,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "28",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "90,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "2,340,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "180,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_19_ruled.png",
+      "ground_truth": {
+        "style": "ruled",
+        "title": "Statement of Profit and Loss #19 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "20",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "2,375,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "29",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "95,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "2,470,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "190,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "stmt_20_horizontal.png",
+      "ground_truth": {
+        "style": "horizontal",
+        "title": "Statement of Profit and Loss #20 (INR in Lakhs)",
+        "table_bbox": [
+          80,
+          120,
+          1120,
+          460
+        ],
+        "num_rows": 5,
+        "num_cols": 3,
+        "cells": [
+          {
+            "row": 1,
+            "col": 1,
+            "text": "Particulars",
+            "bbox": [
+              80,
+              120,
+              600,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 2,
+            "text": "Note",
+            "bbox": [
+              600,
+              120,
+              860,
+              188
+            ]
+          },
+          {
+            "row": 1,
+            "col": 3,
+            "text": "FY 2024-25",
+            "bbox": [
+              860,
+              120,
+              1120,
+              188
+            ]
+          },
+          {
+            "row": 2,
+            "col": 1,
+            "text": "Revenue from operations",
+            "bbox": [
+              80,
+              188,
+              600,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 2,
+            "text": "21",
+            "bbox": [
+              600,
+              188,
+              860,
+              256
+            ]
+          },
+          {
+            "row": 2,
+            "col": 3,
+            "text": "2,500,000.00",
+            "bbox": [
+              860,
+              188,
+              1120,
+              256
+            ]
+          },
+          {
+            "row": 3,
+            "col": 1,
+            "text": "Other income",
+            "bbox": [
+              80,
+              256,
+              600,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 2,
+            "text": "10",
+            "bbox": [
+              600,
+              256,
+              860,
+              324
+            ]
+          },
+          {
+            "row": 3,
+            "col": 3,
+            "text": "100,000.00",
+            "bbox": [
+              860,
+              256,
+              1120,
+              324
+            ]
+          },
+          {
+            "row": 4,
+            "col": 1,
+            "text": "Total income",
+            "bbox": [
+              80,
+              324,
+              600,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 2,
+            "text": "-",
+            "bbox": [
+              600,
+              324,
+              860,
+              392
+            ]
+          },
+          {
+            "row": 4,
+            "col": 3,
+            "text": "2,600,000.00",
+            "bbox": [
+              860,
+              324,
+              1120,
+              392
+            ]
+          },
+          {
+            "row": 5,
+            "col": 1,
+            "text": "Cash and cash equivalents",
+            "bbox": [
+              80,
+              392,
+              600,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 2,
+            "text": "8",
+            "bbox": [
+              600,
+              392,
+              860,
+              460
+            ]
+          },
+          {
+            "row": 5,
+            "col": 3,
+            "text": "200,000.00",
+            "bbox": [
+              860,
+              392,
+              1120,
+              460
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

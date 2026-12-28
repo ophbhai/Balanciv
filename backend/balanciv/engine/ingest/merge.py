@@ -15,9 +15,17 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from balanciv.engine.ingest.csv_ingest import ingest_csv
+from balanciv.engine.ingest.common import (
+    SUPPORTED_EXTENSIONS,
+    UNSUPPORTED_EXT_MSG,
+    DocumentMode,
+    IngestResult,
+)
+from balanciv.engine.ingest.csv_ingest import ingest_csv_document
+from balanciv.engine.ingest.pdf_ingest import ingest_pdf
 from balanciv.engine.ingest.tally_xml import ingest_tally_xml
-from balanciv.engine.ingest.xlsx_ingest import ingest_xlsx
+from balanciv.engine.ingest.xbrl_ingest import ingest_xbrl, is_xbrl_document
+from balanciv.engine.ingest.xlsx_ingest import ingest_spreadsheet_document
 from balanciv.engine.model import (
     EXCEPTION_CODES,
     AuditException,
@@ -28,7 +36,7 @@ from balanciv.engine.model import (
 )
 from balanciv.engine.money import Currency, Money, Scale
 
-SUPPORTED_MERGE_EXTENSIONS = frozenset({".csv", ".xlsx", ".xml"})
+SUPPORTED_MERGE_EXTENSIONS = SUPPORTED_EXTENSIONS
 
 
 class MergeValidationError(ValueError):
@@ -53,6 +61,7 @@ class MergedIngestResult:
     periods: tuple[str, ...]
     currency: Currency
     scale: Scale
+    document_mode: DocumentMode = "TRIAL_BALANCE"
 
 
 def _ingest_single_source(
@@ -60,15 +69,14 @@ def _ingest_single_source(
     *,
     temp_root: Path,
     index: int,
-) -> tuple[list[LedgerRow], list[AuditException]]:
+) -> IngestResult:
     cleaned_name = source.filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
     if cleaned_name in {"", ".", ".."}:
         raise MergeValidationError("Each uploaded file must have a valid filename.")
     ext = Path(cleaned_name).suffix.casefold()
-    if ext not in SUPPORTED_MERGE_EXTENSIONS:
+    if ext not in SUPPORTED_EXTENSIONS:
         raise MergeValidationError(
-            f"Unsupported file extension for {cleaned_name!r}. "
-            "Supported extensions are: .csv, .xlsx, .xml."
+            f"Unsupported file extension for {cleaned_name!r}. {UNSUPPORTED_EXT_MSG}"
         )
     if not source.content:
         raise MergeValidationError(f"Uploaded file {cleaned_name!r} is empty.")
@@ -80,11 +88,22 @@ def _ingest_single_source(
     input_path = file_dir / cleaned_name
     input_path.write_bytes(source.content)
 
-    if ext == ".csv":
-        return ingest_csv(input_path)
-    if ext == ".xlsx":
-        return ingest_xlsx(input_path)
-    return ingest_tally_xml(input_path)
+    if ext in {".csv", ".tsv"}:
+        return ingest_csv_document(input_path)
+    if ext in {".xlsx", ".xls"}:
+        return ingest_spreadsheet_document(input_path)
+    if ext in {".xml", ".xbrl", ".xhtml"}:
+        if is_xbrl_document(input_path):
+            return ingest_xbrl(input_path)
+        xml_rows, xml_exceptions = ingest_tally_xml(input_path)
+        return IngestResult(
+            rows=tuple(xml_rows),
+            exceptions=tuple(xml_exceptions),
+            source_format="TALLY_XML",
+            document_mode="TRIAL_BALANCE",
+            detected_scale=Scale.UNITS,
+        )
+    return ingest_pdf(input_path)
 
 
 def _row_currencies_and_scales(
@@ -115,6 +134,7 @@ def ingest_merged_files(files: Sequence[MergedSourceFile]) -> MergedIngestResult
     all_rows: list[tuple[int, LedgerRow]] = []
     all_exceptions: list[AuditException] = []
     source_filenames: list[str] = []
+    document_modes: list[DocumentMode] = []
     currencies_by_file: dict[str, set[Currency]] = {}
     scales_by_file: dict[str, set[Scale]] = {}
 
@@ -122,9 +142,12 @@ def ingest_merged_files(files: Sequence[MergedSourceFile]) -> MergedIngestResult
         temp_root = Path(temporary_directory)
         for index, source in enumerate(files):
             cleaned_name = source.filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
-            rows, exceptions = _ingest_single_source(
+            ingested = _ingest_single_source(
                 source, temp_root=temp_root, index=index
             )
+            rows = list(ingested.rows)
+            exceptions = list(ingested.exceptions)
+            document_modes.append(ingested.document_mode)
             if not rows:
                 raise MergeValidationError(
                     f"Uploaded file {cleaned_name!r} did not contain any trial balance rows."
@@ -189,6 +212,11 @@ def ingest_merged_files(files: Sequence[MergedSourceFile]) -> MergedIngestResult
     )
     ordered_rows = tuple(row for _idx, row in all_rows)
     ordered_periods = tuple(sorted({row.period for row in ordered_rows}))
+    merged_mode: DocumentMode = (
+        "PUBLISHED_STATEMENT"
+        if document_modes and all(mode == "PUBLISHED_STATEMENT" for mode in document_modes)
+        else "TRIAL_BALANCE"
+    )
     return MergedIngestResult(
         rows=ordered_rows,
         exceptions=tuple(all_exceptions),
@@ -196,6 +224,7 @@ def ingest_merged_files(files: Sequence[MergedSourceFile]) -> MergedIngestResult
         periods=ordered_periods,
         currency=resolved_currency,
         scale=resolved_scale,
+        document_mode=merged_mode,
     )
 
 

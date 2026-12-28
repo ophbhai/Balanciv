@@ -17,14 +17,42 @@ from balanciv.engine.model import (
 from balanciv.engine.money import Currency, Scale
 from balanciv.engine.statements._shared import add_figures, line, period_rows, sum_code
 
-_ASSET_DETAIL = (
+_CURRENT_ASSET_DETAIL = (
     "CASH_AND_CASH_EQUIVALENTS",
+    "CURRENT_INVESTMENTS",
     "TRADE_RECEIVABLES",
+    "OTHER_RECEIVABLES",
     "INVENTORIES",
+    "PREPAID_EXPENSES",
+    "OTHER_CURRENT_ASSETS",
+)
+_NON_CURRENT_ASSET_DETAIL = (
     "FIXED_ASSETS_PPE",
     "INTANGIBLE_ASSETS",
+    "NON_CURRENT_INVESTMENTS",
+    "DEFERRED_TAX_ASSETS",
+    "OTHER_NON_CURRENT_ASSETS",
 )
-_LIABILITY_DETAIL = ("TRADE_PAYABLES", "BORROWINGS")
+_ASSET_DETAIL = (*_CURRENT_ASSET_DETAIL, *_NON_CURRENT_ASSET_DETAIL)
+
+_CURRENT_LIABILITY_DETAIL = (
+    "TRADE_PAYABLES",
+    "ACCRUED_EXPENSES",
+    "CURRENT_BORROWINGS",
+    "CURRENT_LEASE_LIABILITIES",
+    "CURRENT_TAX_LIABILITIES",
+    "CURRENT_UNEARNED_REVENUE",
+    "OTHER_CURRENT_LIABILITIES",
+)
+_NON_CURRENT_LIABILITY_DETAIL = (
+    "BORROWINGS",
+    "NON_CURRENT_LEASE_LIABILITIES",
+    "NON_CURRENT_UNEARNED_REVENUE",
+    "EMPLOYEE_BENEFIT_OBLIGATIONS",
+    "DEFERRED_TAX_LIABILITIES",
+    "OTHER_NON_CURRENT_LIABILITIES",
+)
+_LIABILITY_DETAIL = (*_CURRENT_LIABILITY_DETAIL, *_NON_CURRENT_LIABILITY_DETAIL)
 
 
 def build_balance_sheet(
@@ -73,19 +101,19 @@ def build_balance_sheet(
             input_codes=(code,),
         )
 
-    current_asset_details = tuple(figures[code] for code in _ASSET_DETAIL[:3] if code in figures)
-    if "CURRENT_ASSETS" not in figures and current_asset_details:
+    present_current_asset_codes = tuple(c for c in _CURRENT_ASSET_DETAIL if c in figures)
+    if "CURRENT_ASSETS" not in figures and present_current_asset_codes:
         current_assets = add_figures(
-            tuple((figure, 1) for figure in current_asset_details),
-            label="Current assets = cash + receivables + inventories",
-            input_refs=_ASSET_DETAIL[:3],
+            tuple((figures[code], 1) for code in present_current_asset_codes),
+            label="Current assets = sum of current asset components",
+            input_refs=present_current_asset_codes,
         )
         lines["CURRENT_ASSETS"] = line(
             "CURRENT_ASSETS",
             AccountingFrameworkMaps.get_label(framework, "CURRENT_ASSETS"),
             current_assets,
             subtotal=True,
-            input_codes=_ASSET_DETAIL[:3],
+            input_codes=present_current_asset_codes,
         )
 
     asset_total = figures.get("TOTAL_ASSETS")
@@ -96,10 +124,11 @@ def build_balance_sheet(
             asset_terms.append((figures["CURRENT_ASSETS"], 1))
             asset_codes.append("CURRENT_ASSETS")
         else:
-            asset_terms.extend((figures[code], 1) for code in _ASSET_DETAIL[:3] if code in figures)
-            asset_codes.extend(code for code in _ASSET_DETAIL[:3] if code in figures)
-        asset_terms.extend((figures[code], 1) for code in _ASSET_DETAIL[3:] if code in figures)
-        asset_codes.extend(code for code in _ASSET_DETAIL[3:] if code in figures)
+            asset_terms.extend((figures[code], 1) for code in present_current_asset_codes)
+            asset_codes.extend(present_current_asset_codes)
+        present_nc_asset_codes = tuple(c for c in _NON_CURRENT_ASSET_DETAIL if c in figures)
+        asset_terms.extend((figures[code], 1) for code in present_nc_asset_codes)
+        asset_codes.extend(present_nc_asset_codes)
         asset_total = add_figures(
             asset_terms,
             label="Total assets = current and non-current asset components",
@@ -113,23 +142,40 @@ def build_balance_sheet(
         input_codes=tuple(code for code in (*_ASSET_DETAIL, "CURRENT_ASSETS") if code in figures),
     )
 
-    if "CURRENT_LIABILITIES" not in figures and "TRADE_PAYABLES" in figures:
-        current_liabilities = figures["TRADE_PAYABLES"]
+    present_current_liab_codes = tuple(c for c in _CURRENT_LIABILITY_DETAIL if c in figures)
+    if "CURRENT_LIABILITIES" not in figures and present_current_liab_codes:
+        if len(present_current_liab_codes) == 1:
+            current_liabilities = figures[present_current_liab_codes[0]]
+        else:
+            current_liabilities = add_figures(
+                tuple((figures[code], 1) for code in present_current_liab_codes),
+                label="Current liabilities = sum of current liability components",
+                input_refs=present_current_liab_codes,
+            )
         lines["CURRENT_LIABILITIES"] = line(
             "CURRENT_LIABILITIES",
             AccountingFrameworkMaps.get_label(framework, "CURRENT_LIABILITIES"),
             current_liabilities,
             subtotal=True,
-            input_codes=("TRADE_PAYABLES",),
+            input_codes=present_current_liab_codes,
         )
-    if "LONG_TERM_LIABILITIES" not in figures and "BORROWINGS" in figures:
-        long_liabilities = figures["BORROWINGS"]
+
+    present_nc_liab_codes = tuple(c for c in _NON_CURRENT_LIABILITY_DETAIL if c in figures)
+    if "LONG_TERM_LIABILITIES" not in figures and present_nc_liab_codes:
+        if len(present_nc_liab_codes) == 1:
+            long_liabilities = figures[present_nc_liab_codes[0]]
+        else:
+            long_liabilities = add_figures(
+                tuple((figures[code], 1) for code in present_nc_liab_codes),
+                label="Non-current liabilities = sum of non-current liability components",
+                input_refs=present_nc_liab_codes,
+            )
         lines["LONG_TERM_LIABILITIES"] = line(
             "LONG_TERM_LIABILITIES",
             AccountingFrameworkMaps.get_label(framework, "LONG_TERM_LIABILITIES"),
             long_liabilities,
             subtotal=True,
-            input_codes=("BORROWINGS",),
+            input_codes=present_nc_liab_codes,
         )
 
     liability_codes: list[str] = []
@@ -139,15 +185,15 @@ def build_balance_sheet(
         if "CURRENT_LIABILITIES" in figures:
             liability_terms.append((figures["CURRENT_LIABILITIES"], 1))
             liability_codes.append("CURRENT_LIABILITIES")
-        elif "TRADE_PAYABLES" in figures:
-            liability_terms.append((figures["TRADE_PAYABLES"], 1))
-            liability_codes.append("TRADE_PAYABLES")
+        else:
+            liability_terms.extend((figures[code], 1) for code in present_current_liab_codes)
+            liability_codes.extend(present_current_liab_codes)
         if "LONG_TERM_LIABILITIES" in figures:
             liability_terms.append((figures["LONG_TERM_LIABILITIES"], 1))
             liability_codes.append("LONG_TERM_LIABILITIES")
-        elif "BORROWINGS" in figures:
-            liability_terms.append((figures["BORROWINGS"], 1))
-            liability_codes.append("BORROWINGS")
+        else:
+            liability_terms.extend((figures[code], 1) for code in present_nc_liab_codes)
+            liability_codes.extend(present_nc_liab_codes)
         liabilities_total = add_figures(
             liability_terms,
             label="Total liabilities = current and non-current liabilities",
@@ -193,16 +239,13 @@ def build_balance_sheet(
     )
 
     order = (
-        "CASH_AND_CASH_EQUIVALENTS",
-        "TRADE_RECEIVABLES",
-        "INVENTORIES",
+        *_CURRENT_ASSET_DETAIL,
         "CURRENT_ASSETS",
-        "FIXED_ASSETS_PPE",
-        "INTANGIBLE_ASSETS",
+        *_NON_CURRENT_ASSET_DETAIL,
         "TOTAL_ASSETS",
-        "TRADE_PAYABLES",
+        *_CURRENT_LIABILITY_DETAIL,
         "CURRENT_LIABILITIES",
-        "BORROWINGS",
+        *_NON_CURRENT_LIABILITY_DETAIL,
         "LONG_TERM_LIABILITIES",
         "TOTAL_LIABILITIES",
         "SHARE_CAPITAL",

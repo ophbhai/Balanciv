@@ -5,6 +5,7 @@ import {
   exportRunBundle,
   exportRunExcel,
   exportRunPowerBI,
+  exportRunPowerBIPro,
 } from "./api";
 import type {
   DisplayScale,
@@ -100,6 +101,9 @@ interface PowerBiPanelConfig extends SharedReportState {
   includeDaxMeasures: boolean;
   includePowerQueryScript: boolean;
   includeRelationshipsManifest: boolean;
+  includeSemanticModelTmdl: boolean;
+  includeReport: boolean;
+  fyStartMonth: number;
 }
 
 const EXCEL_STORAGE_KEY = "balanciv.export-studio.excel.v1";
@@ -156,6 +160,35 @@ const FRAMEWORK_OPTIONS: Array<{ value: ExportFramework; label: string }> = [
   { value: "US_GAAP", label: "US GAAP" },
   { value: "IFRS", label: "IFRS" },
 ];
+
+const FY_START_MONTH_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "1", label: "1 — January (Calendar Year)" },
+  { value: "2", label: "2 — February" },
+  { value: "3", label: "3 — March" },
+  { value: "4", label: "4 — April (Indian FY)" },
+  { value: "5", label: "5 — May" },
+  { value: "6", label: "6 — June" },
+  { value: "7", label: "7 — July" },
+  { value: "8", label: "8 — August" },
+  { value: "9", label: "9 — September" },
+  { value: "10", label: "10 — October" },
+  { value: "11", label: "11 — November" },
+  { value: "12", label: "12 — December" },
+];
+
+function fyStartMonthLabel(month: number): string {
+  return (
+    FY_START_MONTH_OPTIONS.find((item) => Number(item.value) === month)?.label ??
+    "4 — April (Indian FY)"
+  );
+}
+
+function sanitizeFyStartMonth(value: unknown, fallback: number): number {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 12) {
+    return value;
+  }
+  return fallback;
+}
 
 const TARGET_OPTIONS: Array<{ key: ExportTarget; label: string }> = [
   { key: "excel", label: "Excel (.xlsx)" },
@@ -307,6 +340,9 @@ function buildInitialPowerBiConfig(
     includeDaxMeasures: sanitizeBoolean(stored?.includeDaxMeasures, true),
     includePowerQueryScript: sanitizeBoolean(stored?.includePowerQueryScript, true),
     includeRelationshipsManifest: sanitizeBoolean(stored?.includeRelationshipsManifest, true),
+    includeSemanticModelTmdl: sanitizeBoolean(stored?.includeSemanticModelTmdl, true),
+    includeReport: sanitizeBoolean(stored?.includeReport, true),
+    fyStartMonth: sanitizeFyStartMonth(stored?.fyStartMonth, 4),
     selectedLines: {
       pnl: storedLines ? sanitizeCodeList(storedLines.pnl, allPnl) : allPnl,
       balance_sheet: storedLines ? sanitizeCodeList(storedLines.balance_sheet, allBs) : allBs,
@@ -384,6 +420,12 @@ function listPowerBiArtifacts(config: PowerBiPanelConfig): {
   if (config.includeDaxMeasures) files.push("dax_measures.dax");
   if (config.includePowerQueryScript) files.push("load_balanciv.pq");
   if (config.includeRelationshipsManifest) files.push("relationships.json", "README_POWERBI.txt");
+  if (config.includeSemanticModelTmdl) {
+    files.push("dim_calendar.tmdl", "dim_statement_layout.tmdl", "_measures.tmdl");
+  }
+  if (config.includeSemanticModelTmdl && config.includeReport) {
+    files.push("pbip/Balanciv.pbip");
+  }
   return { tables, files };
 }
 
@@ -516,7 +558,9 @@ export function ExportStudioModal({
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [suggestionPaused, setSuggestionPaused] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isGeneratingPro, setIsGeneratingPro] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [pbiProError, setPbiProError] = useState("");
 
   const activePanel: ActivePanel = target === "both" ? bothSubPanel : target;
   const activeConfig: SharedReportState = activePanel === "excel" ? excelConfig : powerBiConfig;
@@ -733,6 +777,7 @@ export function ExportStudioModal({
         includeDaxMeasures: true,
         includePowerQueryScript: true,
         includeRelationshipsManifest: true,
+        includeSemanticModelTmdl: true,
         selectedLines: allLinesMap(),
         selectedRatios: allRatios,
       }));
@@ -775,6 +820,7 @@ export function ExportStudioModal({
         includeDaxMeasures: false,
         includePowerQueryScript: false,
         includeRelationshipsManifest: false,
+        includeSemanticModelTmdl: false,
         selectedLines: { pnl: [], balance_sheet: [], cash_flow: [] },
         selectedRatios: [],
       }));
@@ -877,6 +923,7 @@ export function ExportStudioModal({
         includeDaxMeasures: true,
         includePowerQueryScript: true,
         includeRelationshipsManifest: true,
+        includeSemanticModelTmdl: true,
         selectedLines: allLines,
         selectedRatios: allRatios,
       }));
@@ -925,10 +972,17 @@ export function ExportStudioModal({
   const excelTabs = useMemo(() => listExcelTabs(excelConfig), [excelConfig]);
   const pbiAssets = useMemo(() => listPowerBiArtifacts(powerBiConfig), [powerBiConfig]);
 
+  const isIngestionFailed =
+    run.run.status === "INGESTION_FAILED" || run.status === "INGESTION_FAILED";
+  const ingestionFailureMessage =
+    run.audit_exceptions.find((exc) => exc.code === "INGESTION_FAILED")?.message ??
+    "Exports are blocked because this run failed ingestion (critical amount parse errors or zero non-zero numeric rows).";
+
   const excelReady = excelConfig.periods.length > 0 && excelTabs.length > 0;
   const pbiReady = powerBiConfig.periods.length > 0 && pbiAssets.files.length > 0;
   const canContinue =
-    target === "excel" ? excelReady : target === "powerbi" ? pbiReady : excelReady && pbiReady;
+    !isIngestionFailed &&
+    (target === "excel" ? excelReady : target === "powerbi" ? pbiReady : excelReady && pbiReady);
 
   const activeRowsCount = countSelectedRows(activeConfig);
   const activeRatiosCount = activeConfig.includeRatios ? activeConfig.selectedRatios.length : 0;
@@ -939,11 +993,17 @@ export function ExportStudioModal({
 
   const pbiShortSummary = useMemo(() => {
     const extras: string[] = [];
+    if (powerBiConfig.includeSemanticModelTmdl) extras.push("TMDL");
     if (powerBiConfig.includeDaxMeasures) extras.push("DAX");
     if (powerBiConfig.includePowerQueryScript) extras.push("PQ");
     const base = `${pbiAssets.files.length} BI file${pbiAssets.files.length === 1 ? "" : "s"}`;
     return extras.length > 0 ? `${base} + ${extras.join("/")}` : base;
-  }, [pbiAssets.files.length, powerBiConfig.includeDaxMeasures, powerBiConfig.includePowerQueryScript]);
+  }, [
+    pbiAssets.files.length,
+    powerBiConfig.includeDaxMeasures,
+    powerBiConfig.includePowerQueryScript,
+    powerBiConfig.includeSemanticModelTmdl,
+  ]);
 
   const footerSummary = useMemo(() => {
     if (target === "excel") {
@@ -1031,26 +1091,81 @@ export function ExportStudioModal({
         include_dax_measures: powerBiConfig.includeDaxMeasures,
         include_power_query_script: powerBiConfig.includePowerQueryScript,
         include_relationships_manifest: powerBiConfig.includeRelationshipsManifest,
+        include_semantic_model_tmdl: powerBiConfig.includeSemanticModelTmdl,
+        include_report: powerBiConfig.includeSemanticModelTmdl && powerBiConfig.includeReport,
+        fy_start_month: powerBiConfig.fyStartMonth,
       },
     };
+  }
+
+  function triggerBlobDownload(blob: Blob, filename: string) {
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  async function handleDownloadPowerBIPro() {
+    setIsGeneratingPro(true);
+    setPbiProError("");
+    const stem = run.run.source_filename.replace(/\.[^.]+$/, "");
+    const fallbackFilename = `${stem}-powerbi-pro.zip`;
+    try {
+      const apiConfig =
+        powerBiConfig.periods.length > 0 ? buildPowerBiApiConfig() : undefined;
+      const result = await exportRunPowerBIPro(
+        run.run.id,
+        powerBiConfig.fyStartMonth,
+        apiConfig,
+        powerBiConfig.includeReport,
+      );
+      const filename = result.filename ?? fallbackFilename;
+      triggerBlobDownload(result.blob, filename);
+      onComplete({
+        target: "powerbi",
+        filename,
+        frameworkLabel: frameworkDisplayLabel(powerBiConfig.framework),
+        periods: powerBiConfig.periods.length > 0 ? powerBiConfig.periods : availablePeriods,
+        detail: `Power BI Studio Pro${powerBiConfig.includeReport ? " + Executive Dashboard" : " (Model only)"} · FY starts ${fyStartMonthLabel(powerBiConfig.fyStartMonth)}`,
+      });
+    } catch (error) {
+      setPbiProError(extractErrorMessage(error));
+    } finally {
+      setIsGeneratingPro(false);
+    }
   }
 
   async function handleGenerateReport() {
     setIsGenerating(true);
     setSubmitError("");
     const stem = run.run.source_filename.replace(/\.[^.]+$/, "");
-    const filename =
+    let filename =
       target === "excel"
         ? `${stem}-custom.xlsx`
         : target === "powerbi"
-          ? `${stem}-powerbi.zip`
+          ? powerBiConfig.includeSemanticModelTmdl
+            ? `${stem}-powerbi-pro.zip`
+            : `${stem}-powerbi.zip`
           : `${stem}-bundle.zip`;
     try {
       let blob: Blob;
       if (target === "excel") {
         blob = await exportRunExcel(run.run.id, buildExcelApiConfig());
       } else if (target === "powerbi") {
-        blob = await exportRunPowerBI(run.run.id, buildPowerBiApiConfig());
+        if (powerBiConfig.includeSemanticModelTmdl) {
+          const proResult = await exportRunPowerBIPro(
+            run.run.id,
+            powerBiConfig.fyStartMonth,
+            buildPowerBiApiConfig(),
+            powerBiConfig.includeReport,
+          );
+          blob = proResult.blob;
+          filename = proResult.filename ?? filename;
+        } else {
+          blob = await exportRunPowerBI(run.run.id, buildPowerBiApiConfig());
+        }
       } else {
         blob = await exportRunBundle(run.run.id, {
           excel: {
@@ -1094,6 +1209,9 @@ export function ExportStudioModal({
             include_dax_measures: powerBiConfig.includeDaxMeasures,
             include_power_query_script: powerBiConfig.includePowerQueryScript,
             include_relationships_manifest: powerBiConfig.includeRelationshipsManifest,
+            include_semantic_model_tmdl: powerBiConfig.includeSemanticModelTmdl,
+            include_report: powerBiConfig.includeSemanticModelTmdl && powerBiConfig.includeReport,
+            fy_start_month: powerBiConfig.fyStartMonth,
             selected_line_items: buildFilteredLineItems(powerBiConfig, statementCatalog),
             selected_ratios: powerBiConfig.includeRatios ? powerBiConfig.selectedRatios : [],
             hide_zero_rows: powerBiConfig.hideZeroRows,
@@ -1101,12 +1219,7 @@ export function ExportStudioModal({
         });
       }
 
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(objectUrl);
+      triggerBlobDownload(blob, filename);
 
       const summaryPeriods =
         target === "powerbi"
@@ -1194,6 +1307,16 @@ export function ExportStudioModal({
             ×
           </motion.button>
         </header>
+
+        {isIngestionFailed && (
+          <div className="ingestion-failed-banner" role="alert" style={{ margin: "12px 24px 0" }}>
+            <span className="status-pill ingestion-failed">BLOCKED</span>
+            <div>
+              <strong>Ingestion failed — Excel, Power BI, and Bundle exports disabled</strong>
+              <p>{ingestionFailureMessage}</p>
+            </div>
+          </div>
+        )}
 
         <AnimatePresence initial={false} mode="wait">
           {step === "select" ? (
@@ -2114,6 +2237,111 @@ export function ExportStudioModal({
                               </span>
                             </motion.button>
                           )}
+                          {matches("power bi studio pro tmdl dax semantic model dim_calendar dim_statement_layout _measures financial year indian fy") && (
+                            <div className="studio-pbi-pro-card">
+                              <motion.button
+                                aria-pressed={powerBiConfig.includeSemanticModelTmdl}
+                                className={powerBiConfig.includeSemanticModelTmdl ? "studio-option-card active" : "studio-option-card"}
+                                onClick={() =>
+                                  setPowerBiConfig((current) => ({
+                                    ...current,
+                                    includeSemanticModelTmdl: !current.includeSemanticModelTmdl,
+                                  }))
+                                }
+                                type="button"
+                                whileTap={TAP_SCALE}
+                              >
+                                <CheckboxMark checked={powerBiConfig.includeSemanticModelTmdl} />
+                                <span className="studio-option-copy">
+                                  <strong>Power BI Studio Pro (TMDL + DAX)</strong>
+                                  <small>
+                                    Adds dim_calendar.tmdl, dim_statement_layout.tmdl &amp; _measures.tmdl under semantic_model/definition/tables/
+                                  </small>
+                                </span>
+                                <span className="studio-report-badge">TMDL</span>
+                              </motion.button>
+
+                              <motion.button
+                                aria-checked={powerBiConfig.includeReport}
+                                className={
+                                  powerBiConfig.includeReport
+                                    ? "studio-pbi-switch-row active"
+                                    : "studio-pbi-switch-row"
+                                }
+                                onClick={() =>
+                                  setPowerBiConfig((current) => ({
+                                    ...current,
+                                    includeReport: !current.includeReport,
+                                  }))
+                                }
+                                role="switch"
+                                type="button"
+                                whileTap={TAP_SCALE}
+                              >
+                                <span className="studio-option-copy">
+                                  <strong>Include Pre-built Executive Dashboard</strong>
+                                  <small>
+                                    Adds a ready-to-open PBIP + PBIR 3-page report pack with executive theme (turn off for Semantic Model only)
+                                  </small>
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  className={
+                                    powerBiConfig.includeReport
+                                      ? "studio-glass-switch on"
+                                      : "studio-glass-switch"
+                                  }
+                                >
+                                  <motion.span
+                                    animate={{ x: powerBiConfig.includeReport ? 16 : 0 }}
+                                    className="studio-glass-switch-thumb"
+                                    initial={false}
+                                    transition={LIQUID_SPRING}
+                                  />
+                                </span>
+                              </motion.button>
+
+                              <div className="studio-pbi-pro-row">
+                                <div className="studio-pbi-pro-field">
+                                  <span className="studio-field-label">Financial Year Start Month</span>
+                                  <GlassSelect
+                                    ariaLabel="Financial year start month"
+                                    className="framework-select"
+                                    onChange={(value) => {
+                                      setPbiProError("");
+                                      setPowerBiConfig((current) => ({
+                                        ...current,
+                                        fyStartMonth: sanitizeFyStartMonth(Number(value), 4),
+                                      }));
+                                    }}
+                                    options={FY_START_MONTH_OPTIONS}
+                                    value={String(powerBiConfig.fyStartMonth)}
+                                  />
+                                </div>
+                                <motion.button
+                                  className="glass-button primary-button studio-pbi-pro-btn"
+                                  disabled={isIngestionFailed || isGeneratingPro || isGenerating}
+                                  onClick={() => { void handleDownloadPowerBIPro(); }}
+                                  type="button"
+                                  whileTap={TAP_SCALE}
+                                >
+                                  {isGeneratingPro ? (
+                                    <>
+                                      <span className="button-spinner" /> Building TMDL ZIP…
+                                    </>
+                                  ) : (
+                                    "Download Pro (.zip)"
+                                  )}
+                                </motion.button>
+                              </div>
+
+                              {pbiProError && (
+                                <p className="form-error studio-pbi-pro-error" role="alert">
+                                  {pbiProError}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2249,6 +2477,9 @@ export function ExportStudioModal({
                               powerBiConfig.includeRelationshipsManifest
                                 ? "Relationships JSON"
                                 : "No relationships JSON",
+                              powerBiConfig.includeSemanticModelTmdl
+                                ? `TMDL Semantic Model${powerBiConfig.includeReport ? " + PBIP Dashboard" : " (Model only)"} (FY start: ${fyStartMonthLabel(powerBiConfig.fyStartMonth)})`
+                                : "No TMDL model",
                             ].join(" · ")}
                       </strong>
                     </div>
@@ -2284,7 +2515,7 @@ export function ExportStudioModal({
                   </motion.button>
                   <motion.button
                     className="glass-button primary-button"
-                    disabled={isGenerating}
+                    disabled={isIngestionFailed || isGenerating}
                     onClick={() => { void handleGenerateReport(); }}
                     type="button"
                     whileTap={TAP_SCALE}

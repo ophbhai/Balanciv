@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
+from balanciv.engine.ingest.common import period_sort_key
 from balanciv.engine.mapping import MappingAllocation, format_allocation_pct, map_account_to_line
 from balanciv.engine.model import AccountingFramework, CheckResult, LedgerRow, Statement
 from balanciv.engine.money import Currency, Money, Scale
@@ -43,7 +44,9 @@ def _to_units(value: Money) -> Decimal:
     return value.to_units().amount
 
 
-def _tb_balance(rows: Sequence[LedgerRow], *, currency: Currency) -> CheckResult:
+def _tb_period_totals(
+    rows: Sequence[LedgerRow],
+) -> tuple[dict[str, tuple[Decimal, Decimal]], list[str]]:
     totals: dict[str, tuple[Decimal, Decimal]] = {}
     missing: list[str] = []
     for row in rows:
@@ -57,14 +60,57 @@ def _tb_balance(rows: Sequence[LedgerRow], *, currency: Currency) -> CheckResult
         else:
             credit += _to_units(row.credit.value)
         totals[row.period] = (debit, credit)
+    return totals, missing
 
-    differences = {period: credit - debit for period, (debit, credit) in sorted(totals.items())}
+
+def _has_nonzero_numeric_rows(rows: Sequence[LedgerRow]) -> bool:
+    for row in rows:
+        if row.debit.value is not None and row.debit.value.amount != 0:
+            return True
+        if row.credit.value is not None and row.credit.value.amount != 0:
+            return True
+    return False
+
+
+def _blocked_checks(*, currency: Currency, reason: str) -> list[CheckResult]:
+    specs = (
+        ("TB_BALANCE", f"BLOCKED: {reason}"),
+        ("BS_TALLY", f"BLOCKED: {reason}"),
+        ("CF_TIEOUT", f"BLOCKED: {reason}"),
+        ("ZERO_PLUG", f"BLOCKED: {reason}"),
+        ("MISSING_VALUES", f"BLOCKED: {reason}"),
+        ("SIGN_CHECK", f"BLOCKED: {reason}"),
+        ("ALLOCATION_TOTAL", f"BLOCKED: {reason}"),
+    )
+    return [
+        CheckResult(
+            code=code,
+            passed=False,
+            message=message,
+            difference=None,
+            status="BLOCKED",
+        )
+        for code, message in specs
+    ]
+
+
+def _tb_balance(rows: Sequence[LedgerRow], *, currency: Currency) -> CheckResult:
+    totals, missing = _tb_period_totals(rows)
+    differences = {
+        period: (debit, credit, credit - debit)
+        for period, (debit, credit) in sorted(totals.items(), key=lambda kv: period_sort_key(kv[0]))
+    }
     failing = [
-        (period, difference) for period, difference in differences.items() if difference != 0
+        (period, debit, credit, difference)
+        for period, (debit, credit, difference) in differences.items()
+        if difference != 0
     ]
     if failing:
-        _period, difference = failing[0]
-        detail = "; ".join(f"{name}: credits - debits = {amount}" for name, amount in failing)
+        _period, _dr, _cr, difference = failing[0]
+        detail = "; ".join(
+            f"{name}: debit={dr}, credit={cr}, difference={diff}"
+            for name, dr, cr, diff in failing
+        )
         missing_detail = f"; missing cells: {', '.join(missing)}" if missing else ""
         return CheckResult(
             code="TB_BALANCE",
@@ -87,8 +133,35 @@ def _tb_balance(rows: Sequence[LedgerRow], *, currency: Currency) -> CheckResult
     )
 
 
+def _tb_unbalanced_findings(
+    rows: Sequence[LedgerRow],
+    *,
+    currency: Currency,
+) -> list[CheckResult]:
+    """Emit structured TRIAL_BALANCE_UNBALANCED findings per unbalanced period (no plugs)."""
+    totals, _missing = _tb_period_totals(rows)
+    findings: list[CheckResult] = []
+    for period in sorted(totals.keys(), key=period_sort_key):
+        debit_total, credit_total = totals[period]
+        diff = credit_total - debit_total
+        if diff != Decimal("0"):
+            findings.append(
+                CheckResult(
+                    code="TRIAL_BALANCE_UNBALANCED",
+                    passed=False,
+                    message=(
+                        f"TRIAL_BALANCE_UNBALANCED for period={period}: "
+                        f"debit_total={debit_total}, credit_total={credit_total}, "
+                        f"difference={diff}"
+                    ),
+                    difference=Money(diff, currency, Scale.UNITS),
+                )
+            )
+    return findings
+
+
 def _bs_tally(bs: Statement | None, *, fallback_currency: Currency) -> CheckResult:
-    check_currency = bs.currency if bs is not None else fallback_currency
+    del fallback_currency
     assets = _statement_value(bs, "TOTAL_ASSETS")
     liabilities = _statement_value(bs, "TOTAL_LIABILITIES")
     equity = _statement_value(bs, "EQUITY_TOTAL")
@@ -96,8 +169,9 @@ def _bs_tally(bs: Statement | None, *, fallback_currency: Currency) -> CheckResu
         return CheckResult(
             code="BS_TALLY",
             passed=False,
+            status="NOT_RUN",
             message="Cannot confirm balance sheet tally; a required total is missing.",
-            difference=_failure_difference(check_currency),
+            difference=None,
         )
     if assets.currency is not liabilities.currency or assets.currency is not equity.currency:
         return CheckResult(
@@ -122,7 +196,7 @@ def _bs_tally(bs: Statement | None, *, fallback_currency: Currency) -> CheckResu
 
 
 def _cf_tieout(cf: Statement | None, *, fallback_currency: Currency) -> CheckResult:
-    check_currency = cf.currency if cf is not None else fallback_currency
+    del fallback_currency
     cfo = _statement_value(cf, "CASH_FROM_OPERATIONS")
     cfi = _statement_value(cf, "CASH_USED_INVESTING")
     cff = _statement_value(cf, "CASH_FROM_FINANCING")
@@ -133,10 +207,11 @@ def _cf_tieout(cf: Statement | None, *, fallback_currency: Currency) -> CheckRes
         return CheckResult(
             code="CF_TIEOUT",
             passed=False,
+            status="NOT_RUN",
             message=(
                 "Cannot confirm cash flow tie-out; a required cash flow or cash balance is missing."
             ),
-            difference=_failure_difference(check_currency),
+            difference=None,
         )
     assert cfo is not None and cfi is not None and cff is not None
     assert net is not None and opening_cash is not None and closing_cash is not None
@@ -239,9 +314,17 @@ def _sign_check(
         for side_name, side in (("debit", row.debit.value), ("credit", row.credit.value)):
             if side is not None and side.amount < 0:
                 issues.append(f"negative {side_name} for {row.account_code} {row.account_name}")
-        canonical, _confidence, normal_balance = map_account_to_line(
-            row.account_name, row.account_code, framework=framework
-        )
+        if row.account_group:
+            canonical, _confidence, normal_balance = map_account_to_line(
+                row.account_name,
+                row.account_code,
+                framework=framework,
+                account_group=row.account_group,
+            )
+        else:
+            canonical, _confidence, normal_balance = map_account_to_line(
+                row.account_name, row.account_code, framework=framework
+            )
         if canonical not in {"CASH_AND_CASH_EQUIVALENTS", "REVENUE"} or normal_balance is None:
             continue
         debit = row.debit.value
@@ -311,14 +394,53 @@ def run_checks(
     cf: Statement | None = None,
     framework: AccountingFramework = AccountingFramework.IND_AS_SCH_III,
     allocations: Mapping[str, Sequence[MappingAllocation]] | None = None,
+    document_mode: str = "TRIAL_BALANCE",
+    ingestion_failed: bool = False,
+    is_single_period: bool = False,
 ) -> list[CheckResult]:
     """Run TB, statement tie-out, plug, missing-value, sign, and allocation checks."""
     statements = (pnl, bs, cf)
     currency = _default_currency(ledger_rows, statements)
+    if ingestion_failed or not _has_nonzero_numeric_rows(ledger_rows):
+        reason = (
+            "ingestion failed critically or zero non-zero numeric rows were parsed."
+        )
+        return _blocked_checks(currency=currency, reason=reason)
+    if document_mode == "PUBLISHED_STATEMENT":
+        tb_checks = [
+            CheckResult(
+                code="TB_BALANCE",
+                passed=False,
+                status="NOT_APPLICABLE",
+                message=(
+                    "Skipped raw trial balance debit/credit check for "
+                    "published financial statement input"
+                ),
+                difference=None,
+            )
+        ]
+    else:
+        tb_checks = [
+            _tb_balance(ledger_rows, currency=currency),
+            *_tb_unbalanced_findings(ledger_rows, currency=currency),
+        ]
+    if is_single_period and document_mode != "PUBLISHED_STATEMENT":
+        cf_check = CheckResult(
+            code="CF_TIEOUT",
+            passed=False,
+            status="NOT_APPLICABLE",
+            message=(
+                "Not applicable on single-period Trial Balance "
+                "(no prior-period Balance Sheet for indirect Cash Flow)."
+            ),
+            difference=None,
+        )
+    else:
+        cf_check = _cf_tieout(cf, fallback_currency=currency)
     return [
-        _tb_balance(ledger_rows, currency=currency),
+        *tb_checks,
         _bs_tally(bs, fallback_currency=currency),
-        _cf_tieout(cf, fallback_currency=currency),
+        cf_check,
         _zero_plug(ledger_rows, statements, currency=currency),
         _missing_values(ledger_rows, currency=currency),
         _sign_check(ledger_rows, currency=currency, framework=framework),

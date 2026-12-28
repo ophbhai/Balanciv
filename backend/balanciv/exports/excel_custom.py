@@ -32,6 +32,7 @@ from balanciv.engine.model import (
     StatementLine,
     StatementType,
 )
+from balanciv.engine.money import Scale
 from balanciv.engine.ratios import RatioResult
 from balanciv.exports.config import (
     DISPLAY_SCALE_DIVISORS,
@@ -97,12 +98,15 @@ _CUSTOM_SELECTION_NOTE = (
 
 _PNL_ORDER: tuple[str, ...] = (
     "REVENUE",
+    "OTHER_INCOME",
     "COST_OF_GOODS_SOLD",
     "GROSS_PROFIT",
     "EMPLOYEE_BENEFITS",
     "DEPRECIATION_AMORTIZATION",
     "INTEREST_EXPENSE",
     "OTHER_OPERATING_EXPENSES",
+    "SHARE_OF_JV_ASSOCIATES",
+    "EXCEPTIONAL_ITEMS",
     "PROFIT_BEFORE_TAX",
     "TAX_EXPENSE",
     "PROFIT_AFTER_TAX",
@@ -115,14 +119,34 @@ _PNL_EXPENSE_CODES = frozenset(
         "COST_OF_GOODS_SOLD",
         "EMPLOYEE_BENEFITS",
         "DEPRECIATION_AMORTIZATION",
+        "OPERATING_EXPENSES",
         "INTEREST_EXPENSE",
         "OTHER_OPERATING_EXPENSES",
+        "EXCEPTIONAL_ITEMS",
         "TAX_EXPENSE",
     }
 )
+_DEBT_CODES: tuple[str, ...] = (
+    "BORROWINGS",
+    "CURRENT_BORROWINGS",
+    "NON_CURRENT_LEASE_LIABILITIES",
+    "CURRENT_LEASE_LIABILITIES",
+)
 _CF_ORDER: tuple[str, ...] = (
+    "CF_NET_PROFIT",
+    "CF_DEPRECIATION_ADD_BACK",
+    "CF_INTEREST_ADD_BACK",
+    "CF_CHANGE_RECEIVABLES",
+    "CF_CHANGE_INVENTORIES",
+    "CF_CHANGE_PAYABLES",
     "CASH_FROM_OPERATIONS",
+    "CF_CAPEX_PPE",
+    "CF_CAPEX_INTANGIBLES",
     "CASH_USED_INVESTING",
+    "CF_BORROWINGS_CHANGE",
+    "CF_SHARE_CAPITAL_CHANGE",
+    "CF_DIVIDENDS_PAID",
+    "CF_INTEREST_PAID",
     "CASH_FROM_FINANCING",
     "NET_CHANGE_IN_CASH",
     "OPENING_CASH",
@@ -130,6 +154,26 @@ _CF_ORDER: tuple[str, ...] = (
 )
 _CF_ORDER_INDEX: Mapping[str, int] = {code: idx for idx, code in enumerate(_CF_ORDER)}
 _CF_DOUBLE_UNDERLINE_CODES = frozenset({"NET_CHANGE_IN_CASH", "CLOSING_CASH"})
+_CF_SECTION_LEAVES: Mapping[str, tuple[str, ...]] = {
+    "CASH_FROM_OPERATIONS": (
+        "CF_NET_PROFIT",
+        "CF_DEPRECIATION_ADD_BACK",
+        "CF_INTEREST_ADD_BACK",
+        "CF_CHANGE_RECEIVABLES",
+        "CF_CHANGE_INVENTORIES",
+        "CF_CHANGE_PAYABLES",
+    ),
+    "CASH_USED_INVESTING": (
+        "CF_CAPEX_PPE",
+        "CF_CAPEX_INTANGIBLES",
+    ),
+    "CASH_FROM_FINANCING": (
+        "CF_BORROWINGS_CHANGE",
+        "CF_SHARE_CAPITAL_CHANGE",
+        "CF_DIVIDENDS_PAID",
+        "CF_INTEREST_PAID",
+    ),
+}
 _COMPUTED_STATEMENT_CODES = frozenset(
     {
         "GROSS_PROFIT",
@@ -143,6 +187,9 @@ _COMPUTED_STATEMENT_CODES = frozenset(
         "LONG_TERM_LIABILITIES",
         "TOTAL_LIABILITIES",
         "EQUITY_TOTAL",
+        "CASH_FROM_OPERATIONS",
+        "CASH_USED_INVESTING",
+        "CASH_FROM_FINANCING",
         "NET_CHANGE_IN_CASH",
         "OPENING_CASH",
         "CLOSING_CASH",
@@ -157,8 +204,31 @@ def _scale_money(value: Decimal | None, scale: DisplayScale) -> Decimal | None:
     return value if divisor == Decimal("1") else value / divisor
 
 
-def _scale_subtitle(currency: str, scale: DisplayScale) -> str:
-    return f"All monetary figures in {currency} {DISPLAY_SCALE_LABELS[scale]}"
+def _resolve_source_scale(context: ExportContext) -> Scale:
+    if context.detected_scale is not Scale.UNITS:
+        return context.detected_scale
+    if context.statements and context.statements[0].scale is not Scale.UNITS:
+        return context.statements[0].scale
+    for row in context.ledger_rows:
+        if row.debit.value is not None and row.debit.value.scale is not Scale.UNITS:
+            return row.debit.value.scale
+        if row.credit.value is not None and row.credit.value.scale is not Scale.UNITS:
+            return row.credit.value.scale
+    return context.detected_scale
+
+
+def _effective_scale_label(source_scale: Scale, scale: DisplayScale) -> str:
+    if scale == "units" and source_scale is not Scale.UNITS:
+        return source_scale.label
+    return DISPLAY_SCALE_LABELS[scale]
+
+
+def _scale_subtitle(
+    currency: str,
+    scale: DisplayScale,
+    source_scale: Scale = Scale.UNITS,
+) -> str:
+    return f"All monetary figures in {currency} {_effective_scale_label(source_scale, scale)}"
 
 
 def _money_format(style: NumberFormatStyle, scale: DisplayScale) -> str:
@@ -182,6 +252,9 @@ _INTERMEDIATE_SUBTOTAL_CODES = frozenset(
         "CURRENT_ASSETS",
         "CURRENT_LIABILITIES",
         "LONG_TERM_LIABILITIES",
+        "CASH_FROM_OPERATIONS",
+        "CASH_USED_INVESTING",
+        "CASH_FROM_FINANCING",
     }
 )
 _GRAND_TOTAL_CODES = frozenset(
@@ -545,7 +618,16 @@ def _custom_ratio_formula(
     cl = ref(bs_title, bs_rows, "CURRENT_LIABILITIES")
     cash = ref(bs_title, bs_rows, "CASH_AND_CASH_EQUIVALENTS")
     inv = ref(bs_title, bs_rows, "INVENTORIES")
-    debt = ref(bs_title, bs_rows, "BORROWINGS")
+    debt_refs = [
+        r
+        for code in _DEBT_CODES
+        if (r := ref(bs_title, bs_rows, code)) is not None
+    ]
+    debt: str | None = (
+        None
+        if not debt_refs
+        else (debt_refs[0] if len(debt_refs) == 1 else f"SUM({','.join(debt_refs)})")
+    )
     closing_assets = ref(bs_title, bs_rows, "TOTAL_ASSETS")
     closing_equity = ref(bs_title, bs_rows, "EQUITY_TOTAL")
     avg_assets, avg_assets_refs = avg_bs_ref("TOTAL_ASSETS")
@@ -555,7 +637,12 @@ def _custom_ratio_formula(
     cfo = ref(cf_title, cf_rows, "CASH_FROM_OPERATIONS")
 
     if ratio_code == "GROSS_MARGIN":
-        return guard((gross_profit, revenue), gross_profit or "0", revenue or "0")
+        if cogs is None or gross_profit is None or revenue is None:
+            return None
+        return (
+            f'=IF(COUNT({cogs},{gross_profit},{revenue})<3,"",'
+            f'IF({cogs}=0,"",IFERROR({gross_profit}/{revenue},"")))'
+        )
     if ratio_code == "EBITDA_MARGIN":
         if ebitda is not None and revenue is not None:
             return guard((ebitda, revenue), ebitda, revenue)
@@ -573,9 +660,14 @@ def _custom_ratio_formula(
             return None
         return guard((pat, *avg_assets_refs), pat or "0", avg_assets)
     if ratio_code == "ROE":
-        if avg_equity is None:
+        if avg_equity is None or pat is None:
             return None
-        return guard((pat, *avg_equity_refs), pat or "0", avg_equity)
+        present = [item for item in (pat, *avg_equity_refs) if item is not None]
+        joined = ",".join(present)
+        return (
+            f'=IF(COUNT({joined})<{len(present)},"",'
+            f'IF({avg_equity}<=0,"NM",IFERROR({pat}/{avg_equity},"")))'
+        )
     if ratio_code == "CURRENT_RATIO":
         return guard((ca, cl), ca or "0", cl or "0")
     if ratio_code == "QUICK_RATIO":
@@ -585,9 +677,17 @@ def _custom_ratio_formula(
     if ratio_code == "CASH_RATIO":
         return guard((cash, cl), cash or "0", cl or "0")
     if ratio_code == "DEBT_TO_EQUITY":
-        return guard((debt, closing_equity), debt or "0", closing_equity or "0")
+        if not debt_refs or debt is None or closing_equity is None:
+            return None
+        joined = ",".join((*debt_refs, closing_equity))
+        return (
+            f'=IF(COUNT({joined})<{len(debt_refs) + 1},"",'
+            f'IF({closing_equity}<=0,"NM",IFERROR({debt}/{closing_equity},"")))'
+        )
     if ratio_code == "DEBT_TO_ASSETS":
-        return guard((debt, closing_assets), debt or "0", closing_assets or "0")
+        if not debt_refs or debt is None or closing_assets is None:
+            return None
+        return guard((*debt_refs, closing_assets), debt, closing_assets)
     if ratio_code == "INTEREST_COVERAGE":
         if pbt is None or interest is None:
             return None
@@ -830,7 +930,7 @@ def _add_cover_charts(
     opts = config.excel_options
     pnl_by_period = _statements_by_period(context.statements, StatementType.PROFIT_AND_LOSS)
     bs_by_period = _statements_by_period(context.statements, StatementType.BALANCE_SHEET)
-    scale_label = DISPLAY_SCALE_LABELS[scale]
+    scale_label = _effective_scale_label(_resolve_source_scale(context), scale)
 
     data_hdr_row = start_row
     sheet.cell(data_hdr_row, 1, "Chart Data Series")
@@ -1036,28 +1136,34 @@ def _write_cover_sheet(
 ) -> None:
     opts = config.excel_options
     scale = opts.display_scale
+    source_scale = _resolve_source_scale(context)
+    scale_label = _effective_scale_label(source_scale, scale)
     ws_colors = opts.wall_street_color_coding
     currency = context.statements[0].currency.value if context.statements else "INR"
     generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     _add_banner(
         sheet,
         f"{context.entity_name} — Executive Export Summary",
-        f"{_scale_subtitle(currency, scale)} · Generated {generated_at}.",
+        f"{_scale_subtitle(currency, scale, source_scale)} · Generated {generated_at}.",
         7 if opts.include_charts else 3,
     )
     passed_checks = sum(1 for chk in context.checks if chk.passed)
     total_checks = len(context.checks)
-    overall_status = (
-        "PASS"
-        if total_checks > 0 and passed_checks == total_checks
-        else f"{total_checks - passed_checks} check(s) require review"
-    )
+    if context.run_status == "INGESTION_FAILED":
+        overall_status = (
+            f"INGESTION_FAILED ({len(context.audit_exceptions)} error(s)/exception(s))"
+        )
+    elif total_checks > 0 and passed_checks == total_checks:
+        overall_status = "PASS"
+    else:
+        overall_status = f"{total_checks - passed_checks} check(s) require review"
     rows: list[tuple[str, str | int]] = [
         ("Project", context.project_name),
         ("Entity", context.entity_name),
         ("Source file", context.source_filename),
         ("Reporting framework", context.framework.value),
-        ("Currency & display scale", f"{currency} · {DISPLAY_SCALE_LABELS[scale]}"),
+        ("Source scale", source_scale.label),
+        ("Currency & display scale", f"{currency} · {scale_label}"),
         ("Selected periods", ", ".join(periods)),
         ("Overall audit status", overall_status),
         ("Generated at", generated_at),
@@ -1122,7 +1228,7 @@ def _write_cover_sheet(
     )
     kpi_start = len(rows) + 7
     sheet.cell(kpi_start - 1, 1, f"Key KPI Summary ({latest_period})")
-    sheet.cell(kpi_start - 1, 2, f"{latest_period} ({currency} {DISPLAY_SCALE_LABELS[scale]})")
+    sheet.cell(kpi_start - 1, 2, f"{latest_period} ({currency} {scale_label})")
     sheet.cell(kpi_start - 1, 3, "Source")
     _style_header_row(sheet, kpi_start - 1, 3)
     for offset, (kpi_label, stmt_key, by_period, sheet_title, code) in enumerate(kpi_specs):
@@ -1211,16 +1317,24 @@ def _write_audit_trail_sheet(
     currency: str,
     money_fmt: str,
     formula_cache: CachedValueMap,
+    source_scale: Scale = Scale.UNITS,
+    run_status: str = "COMPLETED",
+    error_count: int = 0,
 ) -> int:
     opts = config.excel_options
     scale = opts.display_scale
     ws_colors = opts.wall_street_color_coding
     selected_periods = set(periods)
     filtered_rows = [row for row in ledger_rows if row.period in selected_periods]
+    subtitle_prefix = (
+        f"INGESTION_FAILED ({error_count} error(s)) — totals suppressed · "
+        if run_status == "INGESTION_FAILED"
+        else "Source ledger provenance · "
+    )
     _add_banner(
         sheet,
         "Audit Trail & Trial Balance",
-        f"Source ledger provenance · {_scale_subtitle(currency, scale)}.",
+        f"{subtitle_prefix}{_scale_subtitle(currency, scale, source_scale)}.",
         14,
     )
     headers = (
@@ -1370,8 +1484,21 @@ def _write_audit_trail_sheet(
             row_number += 1
 
     data_last_row = max(4, row_number - 1)
-    # Clean bold Total footer row excluded from data_last_row so SUMIFS never double-counts.
-    if data_last_row >= 5:
+    # Never render a misleading "0 = 0 / Balanced" footer on INGESTION_FAILED runs.
+    if run_status == "INGESTION_FAILED":
+        fail_row = data_last_row + 1
+        sheet.row_dimensions[fail_row].height = _SUBTOTAL_HEIGHT
+        msg_cell = sheet.cell(
+            fail_row,
+            1,
+            f"INGESTION_FAILED — {error_count} critical error(s); "
+            "trial balance totals suppressed (not balanced).",
+        )
+        sheet.merge_cells(start_row=fail_row, start_column=1, end_row=fail_row, end_column=14)
+        msg_cell.fill = PatternFill("solid", fgColor=_FAIL_FILL)
+        msg_cell.font = Font(name="Calibri", size=10, bold=True, color=_FAIL_TEXT)
+        msg_cell.alignment = Alignment(horizontal="left", vertical="center")
+    elif data_last_row >= 5:
         total_row = data_last_row + 1
         sheet.row_dimensions[total_row].height = _SUBTOTAL_HEIGHT
         sheet.cell(total_row, 1, "Total").font = Font(
@@ -1454,6 +1581,7 @@ def _write_statement_sheet(
     bs_row_by_code: Mapping[str, int] | None = None,
     bs_by_period: Mapping[str, Statement] | None = None,
     formula_cache: CachedValueMap,
+    source_scale: Scale = Scale.UNITS,
 ) -> dict[str, int]:
     opts = config.excel_options
     scale = opts.display_scale
@@ -1462,7 +1590,11 @@ def _write_statement_sheet(
     show_cs = opts.include_common_size and key in {"pnl", "balance_sheet"}
     base_code = "REVENUE" if key == "pnl" else "TOTAL_ASSETS"
 
-    subtitle_parts = [_scale_subtitle(currency, scale)]
+    subtitle_parts = [_scale_subtitle(currency, scale, source_scale)]
+    if key == "cash_flow" and len(periods) == 1:
+        subtitle_parts.append(
+            "Summary / Unavailable (single-period TB requires opening and closing balances)."
+        )
     subtitle_parts.append(
         _CUSTOM_SELECTION_NOTE
         if custom_filtered
@@ -1606,6 +1738,15 @@ def _write_statement_sheet(
                                 f'=IF(COUNT({net_ref},{open_ref})=2,'
                                 f'{open_ref}+{net_ref},"")'
                             )
+                elif key == "cash_flow" and line.code in _CF_SECTION_LEAVES:
+                    leaf_refs = [
+                        f"${col_letter}${row_by_code[leaf_code]}"
+                        for leaf_code in _CF_SECTION_LEAVES[line.code]
+                        if leaf_code in row_by_code
+                    ]
+                    if leaf_refs:
+                        joined = ",".join(leaf_refs)
+                        cell_value = f'=IF(COUNT({joined})=0,"",SUM({joined}))'
                 elif key == "cash_flow" and line.code == "NET_CHANGE_IN_CASH":
                     cf_codes = (
                         "CASH_FROM_OPERATIONS",
@@ -1638,13 +1779,20 @@ def _write_statement_sheet(
                         cogs = f"${col_letter}${row_by_code['COST_OF_GOODS_SOLD']}"
                         cell_value = f'=IF(COUNT({rev},{cogs})=2,{rev}-{cogs},"")'
                 elif key == "pnl" and line.code == "PROFIT_BEFORE_TAX":
+                    add_refs = [
+                        f"${col_letter}${row_by_code[c]}"
+                        for c in ("OTHER_INCOME", "SHARE_OF_JV_ASSOCIATES")
+                        if c in row_by_code
+                    ]
                     opex_refs = [
                         f"${col_letter}${row_by_code[c]}"
                         for c in (
                             "EMPLOYEE_BENEFITS",
                             "DEPRECIATION_AMORTIZATION",
+                            "OPERATING_EXPENSES",
                             "INTEREST_EXPENSE",
                             "OTHER_OPERATING_EXPENSES",
+                            "EXCEPTIONAL_ITEMS",
                         )
                         if c in row_by_code
                     ]
@@ -1655,11 +1803,14 @@ def _write_statement_sheet(
                     )
                     if top_code:
                         top_ref = f"${col_letter}${row_by_code[top_code]}"
-                        all_r = [top_ref, *opex_refs]
+                        all_r = [top_ref, *add_refs, *opex_refs]
+                        pos_expr = (
+                            f"{top_ref}+SUM({','.join(add_refs)})" if add_refs else top_ref
+                        )
+                        expr = f"{pos_expr}-SUM({','.join(opex_refs)})" if opex_refs else pos_expr
                         cell_value = (
-                            f'=IF(COUNT({",".join(all_r)})={len(all_r)},'
-                            f'{top_ref}-SUM({",".join(opex_refs)}),"")'
-                            if opex_refs
+                            f'=IF(COUNT({",".join(all_r)})={len(all_r)},{expr},"")'
+                            if add_refs or opex_refs
                             else f"={top_ref}"
                         )
                 elif key == "pnl" and line.code == "PROFIT_AFTER_TAX":
@@ -1959,21 +2110,51 @@ def _write_dupont_sheet(
     _add_banner(
         sheet,
         "DuPont ROE Analysis",
-        f"3-step ROE decomposition · {_scale_subtitle(currency, scale)}.",
+        "3-step ROE decomposition · "
+        f"{_scale_subtitle(currency, scale, _resolve_source_scale(context))}.",
         len(headers),
     )
     for col, label in enumerate(headers, start=1):
         sheet.cell(4, col, label)
     _style_header_row(sheet, 4, len(headers))
 
+    is_single_period = len(periods) == 1
     rows_meta: tuple[tuple[str, str, str, str, bool], ...] = (
         ("NET_PROFIT", "Net Profit", f"From {pnl_title}", money_fmt, False),
         ("REVENUE", "Revenue", f"From {pnl_title}", money_fmt, False),
-        ("AVG_ASSETS", "Average Total Assets", "Avg(Ending, Prior) Total Assets", money_fmt, False),
-        ("AVG_EQUITY", "Average Total Equity", "Avg(Ending, Prior) Total Equity", money_fmt, False),
+        (
+            "AVG_ASSETS",
+            "Closing Total Assets" if is_single_period else "Average Total Assets",
+            "Closing Total Assets" if is_single_period else "Avg(Ending, Prior) Total Assets",
+            money_fmt,
+            False,
+        ),
+        (
+            "AVG_EQUITY",
+            "Closing Total Equity" if is_single_period else "Average Total Equity",
+            "Closing Total Equity" if is_single_period else "Avg(Ending, Prior) Total Equity",
+            money_fmt,
+            False,
+        ),
         ("NPM", "Net Profit Margin", "Net Profit ÷ Revenue", _PERCENT_FORMAT, False),
-        ("AT", "Asset Turnover", "Revenue ÷ Average Total Assets", _MULTIPLE_FORMAT, False),
-        ("EM", "Equity Multiplier", "Average Assets ÷ Average Equity", _MULTIPLE_FORMAT, False),
+        (
+            "AT",
+            "Asset Turnover",
+            "Revenue ÷ Closing Total Assets"
+            if is_single_period
+            else "Revenue ÷ Average Total Assets",
+            _MULTIPLE_FORMAT,
+            False,
+        ),
+        (
+            "EM",
+            "Equity Multiplier",
+            "Closing Assets ÷ Closing Equity"
+            if is_single_period
+            else "Average Assets ÷ Average Equity",
+            _MULTIPLE_FORMAT,
+            False,
+        ),
         ("DUPONT_ROE", "DuPont ROE", "Margin × Turnover × Multiplier", _PERCENT_FORMAT, True),
     )
 
@@ -2154,7 +2335,8 @@ def _write_working_capital_sheet(
     _add_banner(
         sheet,
         "Working Capital & Cash Conversion Cycle",
-        f"NWC & operating efficiency days · {_scale_subtitle(currency, scale)}.",
+        f"NWC & operating efficiency days · "
+        f"{_scale_subtitle(currency, scale, _resolve_source_scale(context))}.",
         len(headers),
     )
     for col, label in enumerate(headers, start=1):
@@ -2180,14 +2362,18 @@ def _write_working_capital_sheet(
         (
             "DSO",
             "DSO (Days Sales Outstanding)",
-            "Avg Receivables ÷ Revenue × 365 (Closing for opening period)",
+            "Closing Receivables ÷ Revenue × 365"
+            if len(periods) == 1
+            else "Avg Receivables ÷ Revenue × 365 (Closing for opening period)",
             _DAYS_FORMAT,
             False,
         ),
         (
             "DIO",
             "DIO (Days Inventory Outstanding)",
-            "Avg Inventories ÷ COGS × 365 (Closing for opening period)",
+            "Closing Inventories ÷ COGS × 365"
+            if len(periods) == 1
+            else "Avg Inventories ÷ COGS × 365 (Closing for opening period)",
             _DAYS_FORMAT,
             False,
         ),
@@ -2447,19 +2633,37 @@ def _write_ratios_sheet(
         if item.code not in codes:
             codes.append(item.code)
 
+    avg_denominator_codes = frozenset(
+        {"ROA", "ROE", "ASSET_TURNOVER", "INVENTORY_TURNOVER", "RECEIVABLES_TURNOVER"}
+    )
+    is_single_period = len(periods) == 1
     row_by_code: dict[str, int] = {}
     for row_number, code in enumerate(codes, start=5):
         sheet.row_dimensions[row_number].height = _DATA_HEIGHT
         row_by_code[code] = row_number
         first = next(item for item in period_ratios if item.code == code)
+        formula_label = (
+            first.formula.replace("Average ", "Closing ")
+            if is_single_period and code in avg_denominator_codes
+            else first.formula
+        )
         sheet.cell(row_number, 1, code).font = Font(name="Consolas", size=9, color=_TEXT_MUTED)
         sheet.cell(row_number, 2, first.category.value)
         sheet.cell(row_number, 3, first.name).font = Font(name="Calibri", size=10, bold=True)
         sheet.cell(row_number, 4, first.unit)
-        sheet.cell(row_number, 5, first.formula)
+        sheet.cell(row_number, 5, formula_label)
         for col_idx, period in enumerate(periods, start=6):
             ratio = by_key.get((code, period))
-            val: str | Decimal | None = None if ratio is None else ratio.value
+            is_nm = (
+                ratio is not None
+                and ratio.value is None
+                and code in {"ROE", "DEBT_TO_EQUITY"}
+                and ratio.denominator is not None
+                and ratio.denominator.amount <= 0
+            )
+            val: str | Decimal | None = (
+                None if ratio is None else ("NM" if is_nm else ratio.value)
+            )
             if include_formulas and ratio is not None:
                 formula = _custom_ratio_formula(
                     code,
@@ -2478,7 +2682,9 @@ def _write_ratios_sheet(
                     val = formula
             cell = sheet.cell(row_number, col_idx, val)
             exact_ratio: Decimal | str = (
-                "" if ratio is None or ratio.value is None else ratio.value
+                "NM"
+                if is_nm
+                else ("" if ratio is None or ratio.value is None else ratio.value)
             )
             _record_cache(formula_cache, sheet.title, row_number, col_idx, val, exact_ratio)
             if ratio is not None:
@@ -2522,7 +2728,8 @@ def _write_checks_sheet(
     _add_banner(
         sheet,
         "Sanity Checks",
-        f"Automated model integrity checks · {_scale_subtitle(currency, scale)}.",
+        f"Automated model integrity checks · "
+        f"{_scale_subtitle(currency, scale, _resolve_source_scale(context))}.",
         len(headers),
     )
     for column, label in enumerate(headers, start=1):
@@ -2531,10 +2738,16 @@ def _write_checks_sheet(
 
     for row_number, check in enumerate(context.checks, start=5):
         sheet.row_dimensions[row_number].height = _DATA_HEIGHT
-        status = "PASS" if check.passed else "FAIL"
+        status = check.status or ("PASS" if check.passed else "FAIL")
         status_cell = sheet.cell(row_number, 1, status)
-        status_cell.fill = PatternFill("solid", fgColor=_PASS_FILL if check.passed else _FAIL_FILL)
-        status_cell.font = Font(bold=True, color=_PASS_TEXT if check.passed else _FAIL_TEXT)
+        if check.passed:
+            fill_color, text_color = _PASS_FILL, _PASS_TEXT
+        elif status in {"NOT_APPLICABLE", "NOT_RUN"}:
+            fill_color, text_color = _WARN_FILL, _WARN_TEXT
+        else:
+            fill_color, text_color = _FAIL_FILL, _FAIL_TEXT
+        status_cell.fill = PatternFill("solid", fgColor=fill_color)
+        status_cell.font = Font(bold=True, color=text_color)
         status_cell.alignment = Alignment(horizontal="center", vertical="center")
         sheet.cell(row_number, 2, check.code).font = Font(name="Consolas", size=9)
         msg_cell = sheet.cell(row_number, 3, check.message)
@@ -2734,6 +2947,7 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
         raise ValueError("Select at least one section or enable the cover sheet to export.")
 
     currency = context.statements[0].currency.value if context.statements else "INR"
+    source_scale = _resolve_source_scale(context)
     money_fmt = _money_format(opts.number_format, opts.display_scale)
     workbook = Workbook()
     workbook.calculation.fullCalcOnLoad = True
@@ -2754,6 +2968,11 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
     if sections.audit_trail:
         audit_sheet = workbook.create_sheet("Audit Trail")
         included_sheets.append("Audit Trail")
+        error_count = sum(
+            1
+            for exc in context.audit_exceptions
+            if exc.code in {"INVALID_VALUE", "INGESTION_FAILED"}
+        )
         audit_trail_last_row = _write_audit_trail_sheet(
             audit_sheet,
             context.ledger_rows,
@@ -2763,6 +2982,9 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
             currency=currency,
             money_fmt=money_fmt,
             formula_cache=formula_cache,
+            source_scale=source_scale,
+            run_status=context.run_status,
+            error_count=error_count,
         )
 
     # Pre-compute Balance Sheet row map so Cash Flow can link OPENING_CASH/CLOSING_CASH
@@ -2815,6 +3037,7 @@ def build_custom_excel_bytes(context: ExportContext, config: ExportConfig) -> by
             bs_row_by_code=bs_precomputed_rows if sections.balance_sheet else None,
             bs_by_period=bs_by_period_all,
             formula_cache=formula_cache,
+            source_scale=source_scale,
         )
         statement_titles[typed_key] = title
         statement_rows[typed_key] = row_map

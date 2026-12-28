@@ -359,6 +359,11 @@ def test_excel_audit_fixes_bs_pat_pnl_order_ratios_cf_yoy_and_widths(tmp_path: P
         assert cf.cell(5, 4).border.bottom.style != "double"
         assert cf.cell(net_cf_row, 4).border.bottom.style == "double"
         assert cf.cell(cf_codes.index("CLOSING_CASH") + 5, 4).border.bottom.style == "double"
+        # Line-by-line indirect Cash Flow rows render above their SUM() section subtotals.
+        assert "CF_NET_PROFIT" in cf_codes
+        assert cf_codes.index("CF_NET_PROFIT") < cf_codes.index("CASH_FROM_OPERATIONS")
+        cfo_row = cf_codes.index("CASH_FROM_OPERATIONS") + 5
+        assert "SUM(" in str(cf.cell(cfo_row, 4).value)
 
         # 3b. Balance Sheet BS_CHECK row & zero auto_filter on structured statements.
         bs_codes = [str(bs.cell(r, 1).value) for r in range(5, bs.max_row + 1)]

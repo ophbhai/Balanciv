@@ -365,6 +365,7 @@ class LedgerRow:
     debit: Figure
     credit: Figure
     source_ref: SourceRef
+    account_group: str = ""
 
     def __post_init__(self) -> None:
         _require_text(self.account_code, field="LedgerRow.account_code")
@@ -374,6 +375,8 @@ class LedgerRow:
             raise TypeError("LedgerRow.debit and LedgerRow.credit must be Figures.")
         if not isinstance(self.source_ref, SourceRef):
             raise TypeError("LedgerRow.source_ref must be a SourceRef.")
+        if not isinstance(self.account_group, str):
+            raise TypeError("LedgerRow.account_group must be a str.")
 
     @property
     def exceptions(self) -> tuple[AuditException, ...]:
@@ -416,6 +419,7 @@ def ledger_row_from_text(
     source_ref: SourceRef,
     currency: Currency = Currency.INR,
     scale: Scale = Scale.UNITS,
+    account_group: str = "",
 ) -> LedgerRow:
     """Build a :class:`LedgerRow` from raw cell text without any lossy coercion.
 
@@ -439,6 +443,7 @@ def ledger_row_from_text(
         debit=to_figure(debit_text, "Debit"),
         credit=to_figure(credit_text, "Credit"),
         source_ref=source_ref,
+        account_group=account_group,
     )
 
 
@@ -447,12 +452,17 @@ def ledger_row_from_text(
 # ---------------------------------------------------------------------------
 
 
+_CHECK_STATUSES = frozenset({"PASS", "FAIL", "NOT_RUN", "BLOCKED", "NOT_APPLICABLE"})
+
+
 @dataclass(frozen=True, slots=True)
 class CheckResult:
     """Outcome of a model sanity check (e.g. balance-sheet tally, cash tie-out).
 
     ``passed=True`` requires a zero (or omitted) difference; ``passed=False``
-    requires a reported non-zero difference.
+    with status ``"FAIL"`` requires a reported non-zero difference. Non-executed
+    statuses (``"NOT_RUN"``, ``"BLOCKED"``, ``"NOT_APPLICABLE"``) allow
+    ``passed=False`` with ``difference=None``.
     """
 
     code: str
@@ -460,6 +470,7 @@ class CheckResult:
     message: str
     difference: Money | None = None
     source_refs: tuple[SourceRef, ...] = ()
+    status: str = ""
 
     def __post_init__(self) -> None:
         _require_text(self.code, field="CheckResult.code")
@@ -471,13 +482,34 @@ class CheckResult:
         object.__setattr__(
             self, "source_refs", _as_tuple(self.source_refs, SourceRef, field="source_refs")
         )
-        if self.passed and self.difference is not None and self.difference.amount != 0:
+        resolved_status = self.status.strip().upper() if self.status else (
+            "PASS" if self.passed else "FAIL"
+        )
+        if resolved_status not in _CHECK_STATUSES:
             raise ValueError(
-                f"Check {self.code}: passed=True requires a zero difference "
-                f"(got {self.difference})."
+                f"Check {self.code}: invalid status {self.status!r}; "
+                f"expected one of {sorted(_CHECK_STATUSES)}."
             )
-        if not self.passed and (self.difference is None or self.difference.amount == 0):
-            raise ValueError(f"Check {self.code}: passed=False requires a non-zero difference.")
+        object.__setattr__(self, "status", resolved_status)
+        if resolved_status == "PASS":
+            if not self.passed:
+                raise ValueError(f"Check {self.code}: status='PASS' requires passed=True.")
+            if self.difference is not None and self.difference.amount != 0:
+                raise ValueError(
+                    f"Check {self.code}: passed=True requires a zero difference "
+                    f"(got {self.difference})."
+                )
+        elif resolved_status == "FAIL":
+            if self.passed:
+                raise ValueError(f"Check {self.code}: status='FAIL' requires passed=False.")
+            if self.difference is None or self.difference.amount == 0:
+                raise ValueError(
+                    f"Check {self.code}: passed=False requires a non-zero difference."
+                )
+        elif self.passed:
+            raise ValueError(
+                f"Check {self.code}: status={resolved_status!r} requires passed=False."
+            )
 
 
 @dataclass(frozen=True, slots=True)

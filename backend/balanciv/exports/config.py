@@ -17,6 +17,7 @@ from balanciv.engine.model import (
     Statement,
     StatementType,
 )
+from balanciv.engine.money import Scale
 from balanciv.engine.ratios import RatioResult
 
 ExportTarget = Literal["excel", "powerbi", "both"]
@@ -143,6 +144,16 @@ class PowerBIOptions(BaseModel):
     include_dax_measures: bool = False
     include_power_query_script: bool = False
     include_relationships_manifest: bool = False
+    include_semantic_model_tmdl: bool = False
+    include_report: bool = False
+    fy_start_month: int = Field(default=4, ge=1, le=12)
+
+    @field_validator("fy_start_month", mode="before")
+    @classmethod
+    def reject_bool_fy_start_month(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("fy_start_month must be an integer between 1 and 12.")
+        return value
 
 
 class ExportConfig(BaseModel):
@@ -283,9 +294,19 @@ class PowerBiExportConfig(BaseModel):
     include_dax_measures: bool = True
     include_power_query_script: bool = True
     include_relationships_manifest: bool = True
+    include_semantic_model_tmdl: bool = False
+    include_report: bool = False
+    fy_start_month: int = Field(default=4, ge=1, le=12)
     selected_line_items: dict[StatementKey, list[str]] = Field(default_factory=dict)
     selected_ratios: list[str] = Field(default_factory=list)
     hide_zero_rows: bool = False
+
+    @field_validator("fy_start_month", mode="before")
+    @classmethod
+    def reject_bool_fy_start_month(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("fy_start_month must be an integer between 1 and 12.")
+        return value
 
     def to_export_config(self) -> ExportConfig:
         """Convert to canonical ExportConfig emitting only selected Power BI assets."""
@@ -329,6 +350,9 @@ class PowerBiExportConfig(BaseModel):
                 include_dax_measures=self.include_dax_measures,
                 include_power_query_script=self.include_power_query_script,
                 include_relationships_manifest=self.include_relationships_manifest,
+                include_semantic_model_tmdl=self.include_semantic_model_tmdl,
+                include_report=self.include_report,
+                fy_start_month=self.fy_start_month,
             ),
         )
 
@@ -357,6 +381,8 @@ class ExportContext:
     ratios: tuple[RatioResult, ...]
     audit_exceptions: tuple[AuditException, ...]
     mappings: tuple[dict[str, Any], ...]
+    detected_scale: Scale = Scale.UNITS
+    run_status: str = "COMPLETED"
 
 
 def validate_periods(context: ExportContext, config: ExportConfig) -> tuple[str, ...]:

@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "label": "T1_published_xlsx",
+      "file": "C:\\path\\to\\T1_VI_Published_Financials.xlsx",
+      "expect": {
+        "detected_mode": "PUBLISHED_STATEMENT",
+        "scale": "MILLIONS",
+        "tb_status": "NOT_APPLICABLE",
+        "export_gate": "ALLOWED"
+      }
+    },
+    {
+      "label": "T3_single_period_tb_lakhs",
+      "file": "C:\\path\\to\\T3_TB_Lakhs.csv",
+      "expect": {
+        "detected_mode": "TRIAL_BALANCE",
+        "scale": "LAKHS",
+        "tb_status": "FAIL",
+        "export_gate": "ALLOWED"
+      }
+    },
+    {
+      "label": "C1_zero_rows",
+      "file": "C:\\path\\to\\C1_Zero_TB.csv",
+      "expect": {
+        "run_status": "INGESTION_FAILED",
+        "export_gate": "BLOCKED (422)"
+      }
+    },
+    {
+      "label": "C2_distressed",
+      "file": "C:\\path\\to\\C2_Distressed.csv",
+      "expect": {
+        "detected_mode": "TRIAL_BALANCE",
+        "export_gate": "ALLOWED"
+      }
+    },
+    {
+      "label": "broken_test",
+      "file": "C:\\path\\to\\broken_test.csv",
+      "expect": {
+        "run_status": "INGESTION_FAILED",
+        "export_gate": "BLOCKED (422)"
+      }
+    }
+  ]
+}

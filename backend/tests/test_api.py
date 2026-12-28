@@ -965,7 +965,7 @@ def test_powerbi_upgraded_assets_and_raw_numeric_columns(tmp_path: Path) -> None
             pq_text = archive.read("load_balanciv.pq").decode("utf-8")
             assert "fact_pnl.csv" in pq_text
             rel_text = archive.read("relationships.json").decode("utf-8")
-            assert "dim_statement_lines.line_code" in rel_text
+            assert "dim_statement_layout.line_key" in rel_text
 
 
 def test_bundle_export_combines_independent_excel_and_powerbi_configs(tmp_path: Path) -> None:
@@ -1047,3 +1047,345 @@ def test_bundle_export_combines_independent_excel_and_powerbi_configs(tmp_path: 
             },
         )
         assert empty_resp.status_code == 422
+
+
+def test_powerbi_pro_export_endpoint_and_validation(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        project = _create_project(client)
+        payload = _upload_fixture(client, str(project["id"]), "indian_sme_tb_valid.csv")
+        run_id = payload["run"]["id"]
+
+        # 1. Default Power BI Pro bundle (no body, default Indian FY month = 4).
+        response = client.post(f"/api/runs/{run_id}/export/powerbi-pro")
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "application/zip"
+        assert response.headers["content-disposition"].endswith('-powerbi-pro.zip"')
+
+        with ZipFile(BytesIO(response.content), "r") as archive:
+            names = set(archive.namelist())
+            assert "semantic_model/definition/tables/dim_calendar.tmdl" in names
+            assert "semantic_model/definition/tables/dim_statement_layout.tmdl" in names
+            assert "semantic_model/definition/tables/_measures.tmdl" in names
+            assert "fact_statements.csv" in names
+            assert "fact_ratios.csv" in names
+            assert "dim_accounts.csv" in names
+            assert "dim_periods.csv" in names
+            assert "fact_audit_trail.csv" in names
+
+            calendar_tmdl = archive.read(
+                "semantic_model/definition/tables/dim_calendar.tmdl"
+            ).decode("utf-8")
+            assert "MONTH([Date]) >= 4" in calendar_tmdl
+            assert "sortByColumn: fy_start_year" in calendar_tmdl
+
+            measures_tmdl = archive.read(
+                "semantic_model/definition/tables/_measures.tmdl"
+            ).decode("utf-8")
+            assert "DIVIDE(" in measures_tmdl
+            assert "fact_statements" not in measures_tmdl
+            assert "fact_pnl[amount]" in measures_tmdl
+            assert "fact_balance_sheet[amount]" in measures_tmdl
+            assert "MAX(dim_periods[period_order])" in measures_tmdl
+            assert "dim_periods[period_order]" in measures_tmdl
+            assert "isHidden" in measures_tmdl
+            assert "₹#,##0.00" in measures_tmdl
+            assert "DATE(2023, 4, 1)" in calendar_tmdl
+            assert "DATE(2028, 3, 31)" in calendar_tmdl
+            assert "sortByColumn: month_num" in calendar_tmdl
+
+            manifest = json.loads(archive.read("schema_manifest.json").decode("utf-8"))
+            assert "semantic_model/definition/tables/dim_calendar.tmdl" in manifest["assets"]
+            assert "semantic_model/apply_in_tmdl_view.tmdl" in manifest["assets"]
+            assert all(k.endswith(".csv") for k in manifest["tables"])
+
+        # 1b. Verify relationships.json, load_balanciv.pq, dax_measures.dax, CSVs, and README.
+        rel_resp = client.post(
+            f"/api/runs/{run_id}/export/powerbi-pro",
+            json={
+                "target": "powerbi",
+                "periods": ["FY2024-25", "FY2025-26"],
+                "powerbi_options": {
+                    "tables": [
+                        "fact_pnl",
+                        "fact_balance_sheet",
+                        "fact_cash_flow",
+                        "fact_ratios",
+                        "fact_audit_trail",
+                        "dim_accounts",
+                        "dim_periods",
+                        "dim_statement_lines",
+                    ],
+                    "include_dax_guide": False,
+                    "include_schema_json": False,
+                    "include_dax_measures": True,
+                    "include_power_query_script": True,
+                    "include_relationships_manifest": True,
+                    "include_semantic_model_tmdl": True,
+                },
+            },
+        )
+        assert rel_resp.status_code == 200, rel_resp.text
+        with ZipFile(BytesIO(rel_resp.content), "r") as archive:
+            rel_payload = json.loads(archive.read("relationships.json").decode("utf-8"))
+            rel_pairs = {
+                (item["from"], item["to"], item["cardinality"])
+                for item in rel_payload["relationships"]
+            }
+            # Clean single-path star/snowflake: dim_calendar -> dim_periods -> 5 fact tables.
+            assert ("dim_calendar.date", "dim_periods.period_end_date", "1:*") in rel_pairs
+            assert ("dim_periods.period", "fact_pnl.period", "1:*") in rel_pairs
+            assert ("dim_periods.period", "fact_balance_sheet.period", "1:*") in rel_pairs
+            assert ("dim_periods.period", "fact_cash_flow.period", "1:*") in rel_pairs
+            assert ("dim_periods.period", "fact_ratios.period", "1:*") in rel_pairs
+            assert ("dim_periods.period", "fact_audit_trail.period", "1:*") in rel_pairs
+            assert all(
+                not (frm == "dim_calendar.date" and to.startswith("fact_"))
+                for frm, to, _card in rel_pairs
+            )
+            assert ("dim_statement_layout.line_key", "fact_pnl.canonical_code", "1:*") in rel_pairs
+            assert (
+                "dim_statement_layout.line_key",
+                "fact_balance_sheet.canonical_code",
+                "1:*",
+            ) in rel_pairs
+            assert (
+                "dim_statement_layout.line_key",
+                "fact_cash_flow.canonical_code",
+                "1:*",
+            ) in rel_pairs
+            assert (
+                "dim_accounts.account_code",
+                "fact_audit_trail.account_code",
+                "1:*",
+            ) in rel_pairs
+            assert all(k.endswith(".csv") for k in rel_payload["tables"])
+            assert (
+                "semantic_model/definition/tables/dim_calendar.tmdl"
+                in rel_payload["assets"]
+            )
+            assert (
+                "semantic_model/definition/tables/dim_statement_layout.tmdl"
+                in rel_payload["assets"]
+            )
+            assert (
+                "semantic_model/definition/tables/_measures.tmdl"
+                in rel_payload["assets"]
+            )
+            assert "semantic_model/apply_in_tmdl_view.tmdl" in rel_payload["assets"]
+
+            # Standalone per-table .pq files exist for all 8 exported CSV tables.
+            expected_pq = {
+                f"pq_queries/{tbl}.pq"
+                for tbl in (
+                    "fact_pnl",
+                    "fact_balance_sheet",
+                    "fact_cash_flow",
+                    "fact_ratios",
+                    "fact_audit_trail",
+                    "dim_accounts",
+                    "dim_periods",
+                    "dim_statement_lines",
+                )
+            }
+            assert expected_pq.issubset(set(archive.namelist()))
+            sample_pq = archive.read("pq_queries/dim_accounts.pq").decode("utf-8")
+            assert "PromoteAllScalars=false" in sample_pq
+            assert '{"account_code", type text}' in sample_pq
+
+            apply_script = archive.read("semantic_model/apply_in_tmdl_view.tmdl").decode("utf-8")
+            assert apply_script.startswith("createOrReplace")
+            assert "table dim_calendar" in apply_script
+            assert "table _measures" in apply_script
+
+            pq_text = archive.read("load_balanciv.pq").decode("utf-8")
+            assert "Result = FolderPath" not in pq_text
+            assert "PromoteAllScalars=true" not in pq_text
+            assert "PromoteAllScalars=false" in pq_text
+            assert "Table.TransformColumnTypes" in pq_text
+            assert "Currency.Type" in pq_text
+            assert "type date" in pq_text
+            assert "period_start_date" in pq_text
+            assert "period_end_date" in pq_text
+            assert "period_order" in pq_text and "Int64.Type" in pq_text
+            assert "allocation_pct" in pq_text and "type number" in pq_text
+            assert '{"is_subtotal", type logical}' in pq_text
+            assert '{"period_end_date", type date}' in pq_text
+            assert '{"account_code", type text}' in pq_text
+
+            dax_text = archive.read("dax_measures.dax").decode("utf-8")
+            assert "fact_statements" not in dax_text
+            assert "MAX(fact_ratios[value])" not in dax_text
+            assert "SELECTEDVALUE(dim_periods[period_order])" not in dax_text
+            assert "[Revenue] - [COGS]" in dax_text
+            assert 'fact_balance_sheet[canonical_code] = "BORROWINGS"' in dax_text
+            assert "MAX(dim_periods[period_order])" in dax_text
+            assert "VAR LatestNetIncome =" in dax_text
+            assert "IF(TotalEquity <= 0, BLANK(), DIVIDE(TotalDebt, TotalEquity))" in dax_text
+            assert "IF(AvgEquity <= 0, BLANK(), DIVIDE(LatestNetIncome, AvgEquity))" in dax_text
+            assert "IF(AvgAssets <= 0, BLANK(), DIVIDE(LatestNetIncome, AvgAssets))" in dax_text
+            assert "Free Cash Flow =" in dax_text
+            assert "Net Working Capital =" in dax_text
+            assert "Net Debt =" in dax_text
+            assert "Cash Conversion Cycle (Days) =" in dax_text
+            assert "Statement Amount =" in dax_text
+            assert "ABS(PriorRev)" in dax_text
+
+            audit_rows = list(
+                csv.DictReader(StringIO(archive.read("fact_audit_trail.csv").decode("utf-8")))
+            )
+            assert audit_rows
+            assert "period_end_date" in audit_rows[0]
+            assert all(
+                r["period_end_date"] in {"2025-03-31", "2026-03-31"} for r in audit_rows
+            )
+
+            periods_rows = list(
+                csv.DictReader(StringIO(archive.read("dim_periods.csv").decode("utf-8")))
+            )
+            assert periods_rows[0]["period"] == "FY2024-25"
+            assert periods_rows[0]["period_start_date"] == "2024-04-01"
+            assert periods_rows[0]["period_end_date"] == "2025-03-31"
+            assert periods_rows[1]["period_end_date"] == "2026-03-31"
+
+            bs_rows = list(
+                csv.DictReader(StringIO(archive.read("fact_balance_sheet.csv").decode("utf-8")))
+            )
+            assert all(row["period_end_date"] in {"2025-03-31", "2026-03-31"} for row in bs_rows)
+            profit_bs = [r for r in bs_rows if r["canonical_code"] == "CURRENT_PERIOD_PROFIT"]
+            assert profit_bs
+            assert all(r["section"] == "Equity" for r in profit_bs)
+            assert all(r["canonical_code"] != "PROFIT_AFTER_TAX" for r in bs_rows)
+
+            cf_rows = list(
+                csv.DictReader(StringIO(archive.read("fact_cash_flow.csv").decode("utf-8")))
+            )
+            cf_recon = [
+                r
+                for r in cf_rows
+                if r["canonical_code"]
+                in {"NET_CHANGE_IN_CASH", "OPENING_CASH", "CLOSING_CASH"}
+            ]
+            assert cf_recon
+            assert all(r["section"] == "Cash Reconciliation" for r in cf_recon)
+
+            ratio_rows = list(
+                csv.DictReader(StringIO(archive.read("fact_ratios.csv").decode("utf-8")))
+            )
+            assert ratio_rows
+            assert "denominator_basis" in ratio_rows[0]
+            assert "period_end_date" in ratio_rows[0]
+            bases = {r["denominator_basis"] for r in ratio_rows}
+            assert "CLOSING_FALLBACK" in bases
+            assert "AVERAGE" in bases
+            for row in ratio_rows:
+                if row["value"]:
+                    assert len(row["value"]) <= 16
+                if row["denominator_amount"]:
+                    assert not row["denominator_amount"].endswith(".0")
+
+            acct_rows = list(
+                csv.DictReader(StringIO(archive.read("dim_accounts.csv").decode("utf-8")))
+            )
+            assert acct_rows
+            assert {"account_code", "ledger_name", "normal_balance"} == set(acct_rows[0].keys())
+            assert "mapped_key" not in acct_rows[0]
+            acct_codes = [r["account_code"] for r in acct_rows]
+            assert len(acct_codes) == len(set(acct_codes))
+
+            stmt_line_rows = list(
+                csv.DictReader(
+                    StringIO(archive.read("dim_statement_lines.csv").decode("utf-8"))
+                )
+            )
+            assert "display_order" in stmt_line_rows[0]
+            assert "sign_multiplier" in stmt_line_rows[0]
+            by_code = {row["line_code"]: row for row in stmt_line_rows}
+            assert by_code["CURRENT_PERIOD_PROFIT"]["section"] == "Equity"
+            assert by_code["NET_PROFIT"]["label"] == "Net Income"
+            assert by_code["NET_PROFIT"]["is_subtotal"] == "true"
+            assert by_code["CF_NET_PROFIT"]["label"] == "Net Profit for the Period"
+            assert by_code["CF_NET_PROFIT"]["is_subtotal"] == "false"
+            assert by_code["CF_INTEREST_ADD_BACK"]["label"] == "Finance Costs Added Back"
+            assert by_code["CF_INTEREST_PAID"]["label"] == "Interest Paid"
+            assert by_code["CASH_FROM_OPERATIONS"]["is_subtotal"] == "true"
+            assert by_code["CASH_USED_INVESTING"]["is_subtotal"] == "true"
+            assert by_code["CASH_FROM_FINANCING"]["is_subtotal"] == "true"
+            assert by_code["OPENING_CASH"]["is_subtotal"] == "false"
+            assert by_code["CLOSING_CASH"]["is_subtotal"] == "false"
+            if "CASH_FROM_OPERATIONS" in by_code:
+                assert (
+                    by_code["CASH_FROM_OPERATIONS"]["label"]
+                    == "Cash Flow from Operating Activities"
+                )
+
+            readme_text = archive.read("README_POWERBI.txt").decode("utf-8")
+            assert "TMDL View" in readme_text
+            assert "Preview features" not in readme_text
+            assert "pq_queries/" in readme_text
+            assert "Ind AS 7" in readme_text
+            assert "apply_in_tmdl_view.tmdl" in readme_text
+            assert "createOrReplace" in readme_text
+            assert "fy_start_month=4" in readme_text
+
+        # 2. Custom calendar-year query parameter (?fy_start_month=1).
+        cal_resp = client.post(f"/api/runs/{run_id}/export/powerbi-pro?fy_start_month=1")
+        assert cal_resp.status_code == 200, cal_resp.text
+        with ZipFile(BytesIO(cal_resp.content), "r") as archive:
+            calendar_tmdl = archive.read(
+                "semantic_model/definition/tables/dim_calendar.tmdl"
+            ).decode("utf-8")
+            assert "MONTH([Date]) >= 1" in calendar_tmdl
+
+        # 3. Existing /export/powerbi endpoint honors include_semantic_model_tmdl + fy_start_month.
+        ext_resp = client.post(
+            f"/api/runs/{run_id}/export/powerbi",
+            json={
+                "target": "powerbi",
+                "periods": ["FY2025-26"],
+                "powerbi_options": {
+                    "tables": ["fact_statements"],
+                    "include_dax_guide": False,
+                    "include_schema_json": False,
+                    "include_semantic_model_tmdl": True,
+                    "fy_start_month": 7,
+                },
+            },
+        )
+        assert ext_resp.status_code == 200, ext_resp.text
+        with ZipFile(BytesIO(ext_resp.content), "r") as archive:
+            ext_names = set(archive.namelist())
+            assert ext_names == {
+                "fact_statements.csv",
+                "semantic_model/apply_in_tmdl_view.tmdl",
+                "semantic_model/definition/tables/_measures.tmdl",
+                "semantic_model/definition/tables/dim_calendar.tmdl",
+                "semantic_model/definition/tables/dim_statement_layout.tmdl",
+            }
+            cal_text = archive.read(
+                "semantic_model/definition/tables/dim_calendar.tmdl"
+            ).decode("utf-8")
+            assert "MONTH([Date]) >= 7" in cal_text
+
+        # 4. Invalid fy_start_month returns 4xx cleanly on both query param and body.
+        for bad_month in (0, 13, -3):
+            bad_query = client.post(
+                f"/api/runs/{run_id}/export/powerbi-pro?fy_start_month={bad_month}"
+            )
+            assert bad_query.status_code == 422, bad_query.text
+
+            bad_body = client.post(
+                f"/api/runs/{run_id}/export/powerbi",
+                json={
+                    "target": "powerbi",
+                    "periods": ["FY2025-26"],
+                    "powerbi_options": {
+                        "include_semantic_model_tmdl": True,
+                        "fy_start_month": bad_month,
+                    },
+                },
+            )
+            assert bad_body.status_code == 422, bad_body.text
+
+        # 5. Missing run returns 404.
+        missing = client.post("/api/runs/does-not-exist/export/powerbi-pro")
+        assert missing.status_code == 404

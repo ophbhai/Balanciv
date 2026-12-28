@@ -16,6 +16,12 @@ export interface RunMetadata {
   source_filenames?: string[];
   file_type: string;
   framework: Framework;
+  status?: "COMPLETED" | "INGESTION_FAILED" | string;
+  ingestion_error_count?: number;
+  source_format?: string;
+  document_mode?: "TRIAL_BALANCE" | "PUBLISHED_STATEMENT";
+  detected_scale?: string;
+  detected_scale_label?: string;
   created_at: string;
 }
 
@@ -58,6 +64,7 @@ export interface Figure {
 export interface CheckResult {
   code: string;
   passed: boolean;
+  status?: "PASS" | "FAIL" | "NOT_RUN" | "BLOCKED" | "NOT_APPLICABLE" | string;
   message: string;
   difference: MoneyValue | null;
   source_refs: SourceRef[];
@@ -115,6 +122,7 @@ export interface MappingAllocationInput {
 export interface MappingItem {
   source_account_name: string;
   source_account_code: string;
+  period?: string;
   canonical_code: string | null;
   label: string | null;
   section: string | null;
@@ -135,6 +143,7 @@ export interface LedgerRow {
 
 export interface RunSnapshot {
   framework: Framework;
+  status?: string;
   statements: Statement[];
   checks: CheckResult[];
   ratios: RatioResult[];
@@ -383,6 +392,9 @@ export interface PowerBIOptions {
   include_dax_measures?: boolean;
   include_power_query_script?: boolean;
   include_relationships_manifest?: boolean;
+  include_semantic_model_tmdl?: boolean;
+  include_report?: boolean;
+  fy_start_month?: number;
 }
 
 export interface ExportConfig {
@@ -439,6 +451,9 @@ export interface PowerBiExportConfigPayload {
   include_dax_measures: boolean;
   include_power_query_script: boolean;
   include_relationships_manifest: boolean;
+  include_semantic_model_tmdl?: boolean;
+  include_report?: boolean;
+  fy_start_month?: number;
   selected_line_items: Partial<Record<StatementKey, string[]>>;
   selected_ratios: string[];
   hide_zero_rows: boolean;
@@ -474,6 +489,44 @@ export async function exportRunPowerBI(runId: string, config: ExportConfig): Pro
   );
   if (!response.ok) throw await readFailure(response);
   return response.blob();
+}
+
+function readContentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const match = header.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  if (!match || !match[1]) return null;
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return match[1].trim();
+  }
+}
+
+export async function exportRunPowerBIPro(
+  runId: string,
+  fyStartMonth: number,
+  config?: ExportConfig,
+  includeReport = false,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const query =
+    `?fy_start_month=${encodeURIComponent(String(fyStartMonth))}` +
+    `&include_report=${includeReport ? "true" : "false"}`;
+  const init: RequestInit = config
+    ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(config),
+      }
+    : { method: "POST" };
+  const response = await fetch(
+    `${API_BASE_URL}/api/runs/${encodeURIComponent(runId)}/export/powerbi-pro${query}`,
+    init,
+  );
+  if (!response.ok) throw await readFailure(response);
+  return {
+    blob: await response.blob(),
+    filename: readContentDispositionFilename(response.headers.get("Content-Disposition")),
+  };
 }
 
 export async function exportRunBundle(runId: string, payload: ExportBundleRequest): Promise<Blob> {

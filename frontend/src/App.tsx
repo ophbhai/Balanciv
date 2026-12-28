@@ -266,9 +266,9 @@ function UploadCard({
 
   function acceptFiles(candidates: File[]) {
     if (candidates.length === 0) return;
-    const accepted = candidates.filter((candidate) => /\.(csv|xlsx|xml)$/i.test(candidate.name));
+    const accepted = candidates.filter((candidate) => /\.(csv|tsv|xlsx|xls|xml|xbrl|xhtml|pdf)$/i.test(candidate.name));
     setFiles(accepted);
-    setFileError(accepted.length === candidates.length ? "" : "Some files were skipped. Choose .csv, .xlsx, or .xml files.");
+    setFileError(accepted.length === candidates.length ? "" : "Some files were skipped. Choose .csv, .tsv, .xlsx, .xls, .xml, .xbrl, .xhtml, or .pdf files.");
   }
 
   function handleDrop(event: DragEvent<HTMLElement>) {
@@ -283,13 +283,13 @@ function UploadCard({
     <section className="upload-stage">
       <div className="upload-intro"><span className="upload-orbit" aria-hidden="true"><span>↥</span></span><p className="eyebrow">Start with a trial balance</p><h2>Bring your numbers into focus.</h2><p>Drop one or more files to build linked statements, ratios, checks, and a traceable audit view.</p></div>
       <div className={dragging ? "glass-panel upload-card dragging" : "glass-panel upload-card"} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
-        <div className="upload-card-top"><div><span className="eyebrow">Trial balance file</span><h3>Upload source file</h3></div><span className="file-types">CSV · XLSX · XML</span></div>
+        <div className="upload-card-top"><div><span className="eyebrow">Financial source file</span><h3>Upload source file</h3></div><span className="file-types">CSV · TSV · XLSX · XLS · XML · XBRL · PDF</span></div>
         <motion.button className="dropzone" onClick={() => fileInput.current?.click()} type="button" whileTap={TAP_SCALE}>
           <span className="dropzone-icon" aria-hidden="true">⇧</span>
           <strong>{files.length === 1 ? files[0]?.name : files.length > 1 ? `${files.length} files ready` : "Choose files or drop them here"}</strong>
-          <span>{files.length > 0 ? files.map((file) => file.name).join(" · ") : "CSV, Excel workbook, or Tally XML · multiple files supported"}</span>
+          <span>{files.length > 0 ? files.map((file) => file.name).join(" · ") : "CSV, TSV, Excel, Tally XML, XBRL, or digital PDF · multiple files supported"}</span>
         </motion.button>
-        <input accept=".csv,.xlsx,.xml" className="visually-hidden" multiple onChange={(event) => acceptFiles(Array.from(event.currentTarget.files ?? []))} ref={fileInput} type="file" />
+        <input accept=".csv,.tsv,.xlsx,.xls,.xml,.xbrl,.xhtml,.pdf" className="visually-hidden" multiple onChange={(event) => acceptFiles(Array.from(event.currentTarget.files ?? []))} ref={fileInput} type="file" />
         {fileError && <p className="form-error" role="alert">{fileError}</p>}
         {files.length >= 2 && (
           <div className="upload-mode-field">
@@ -325,6 +325,7 @@ export default function App() {
   const [savedRuns, setSavedRuns] = useState<Record<string, SavedRunRef[]>>(() => readSavedRuns());
   const [canonicalCodes, setCanonicalCodes] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("Statements");
+  const [mappingUnmappedOnly, setMappingUnmappedOnly] = useState(false);
   const [showFailedChecksOnly, setShowFailedChecksOnly] = useState(false);
   const [failedCheckFocusTrigger, setFailedCheckFocusTrigger] = useState(0);
   const [auditSelection, setAuditSelection] = useState<AuditSelection | null>(null);
@@ -348,13 +349,13 @@ export default function App() {
   useEffect(() => {
     if (!uploadCompletion) return undefined;
     const timeout = window.setTimeout(() => setUploadCompletion(null), 9000);
-    return () => window.clearTimeout(timeout);
+  return () => window.clearTimeout(timeout);
   }, [uploadCompletion]);
 
   useEffect(() => {
     if (!exportCompletion) return undefined;
     const timeout = window.setTimeout(() => setExportCompletion(null), 8000);
-    return () => window.clearTimeout(timeout);
+  return () => window.clearTimeout(timeout);
   }, [exportCompletion]);
 
   useEffect(() => {
@@ -388,7 +389,7 @@ export default function App() {
       }
     }
     void bootstrap();
-    return () => { alive = false; };
+  return () => { alive = false; };
   }, []);
 
   useEffect(() => {
@@ -619,6 +620,17 @@ export default function App() {
   const runSummary = activeRun ? selectedRunSummary(activeRun) : null;
   const projectRuns = selectedProject ? savedRuns[selectedProject.id] ?? [] : [];
 
+  const unmappedCount = activeRun
+    ? Math.max(
+        activeRun.mappings.filter((item) => item.status === "UNMAPPED").length,
+        activeRun.unmapped_items.length,
+      )
+    : 0;
+
+  useEffect(() => {
+    setMappingUnmappedOnly(false);
+  }, [activeRun?.run.id, selectedProject?.id]);
+
   return (
     <div className="app-shell">
       <div className="ambient ambient-upper" aria-hidden="true" />
@@ -632,7 +644,7 @@ export default function App() {
           {isBooting ? <div className="sidebar-loading"><span className="button-spinner" /> Loading projects</div> : projects.length === 0 ? <p className="sidebar-empty">Your projects will appear here.</p> : projects.map((project) => {
             const isSelected = selectedProject?.id === project.id;
             const isMenuOpen = openMenuProjectId === project.id;
-            return (
+  return (
               <div
                 className={`project-nav-shell${isSelected ? " selected" : ""}${isMenuOpen ? " menu-open" : ""}`}
                 key={project.id}
@@ -691,16 +703,46 @@ export default function App() {
         ) : (
           <div className="workspace-content">
             <section className="floating-run-header glass-panel">
-              <div className="run-identity"><div className="file-symbol">▤</div><div className="run-identity-copy"><span className="eyebrow">{selectedProject.entity_name}</span><h1>{activeRun.run.source_filename}</h1><span className="run-period-hint">{activeRun.statements.length > 0 ? `${new Set(activeRun.statements.map((statement) => statement.period)).size} reporting period${new Set(activeRun.statements.map((statement) => statement.period)).size === 1 ? "" : "s"}` : "Trial balance run"}{activeRun.run.source_filenames && activeRun.run.source_filenames.length > 1 ? ` · ${activeRun.run.source_filenames.length} files merged` : ""}</span>{activeRun.run.source_filenames && activeRun.run.source_filenames.length > 1 && <span className="merged-files-meta">{activeRun.run.source_filenames.join(" · ")}</span>}</div></div>
+              <div className="run-identity"><div className="file-symbol">▤</div><div className="run-identity-copy"><span className="eyebrow">{selectedProject.entity_name}</span><h1>{activeRun.run.source_filename}</h1><div className="run-meta-row"><span className="run-period-hint">{activeRun.statements.length > 0 ? `${new Set(activeRun.statements.map((statement) => statement.period)).size} reporting period${new Set(activeRun.statements.map((statement) => statement.period)).size === 1 ? "" : "s"}` : "Trial balance run"}{activeRun.run.source_filenames && activeRun.run.source_filenames.length > 1 ? ` · ${activeRun.run.source_filenames.length} files merged` : ""}</span><span className="run-mode-badge">{activeRun.run.document_mode === "PUBLISHED_STATEMENT" ? "Published Statement" : "Trial Balance"}{activeRun.run.source_format ? ` · ${activeRun.run.source_format.replace("_", " ")}` : ""}{activeRun.run.detected_scale && activeRun.run.detected_scale !== "UNITS" ? ` · ${activeRun.run.detected_scale_label ?? activeRun.run.detected_scale}` : ""}</span></div>{activeRun.run.source_filenames && activeRun.run.source_filenames.length > 1 && <span className="merged-files-meta">{activeRun.run.source_filenames.join(" · ")}</span>}</div></div>
               <div className="run-header-controls">
-                {runSummary && <span className={runSummary.passed ? "status-pill pass overall-status" : "status-pill fail overall-status"}><span className="status-indicator" />{runSummary.passed ? "PASS" : "FAIL"}<span className="status-exception-count">{runSummary.exceptionCount} exceptions</span></span>}
+                {runSummary && (
+                  <span
+                    className={
+                      runSummary.status === "INGESTION_FAILED"
+                        ? "status-pill ingestion-failed overall-status"
+                        : runSummary.passed
+                          ? "status-pill pass overall-status"
+                          : "status-pill fail overall-status"
+                    }
+                  >
+                    <span className="status-indicator" />
+                    {runSummary.status === "INGESTION_FAILED"
+                      ? "INGESTION FAILED"
+                      : runSummary.passed
+                        ? "PASS"
+                        : "FAIL"}
+                    <span className="status-exception-count">{runSummary.exceptionCount} exceptions</span>
+                  </span>
+                )}
                 <div className="framework-switcher"><span className="switcher-label">Framework</span><FrameworkSelect disabled={isRecomputing} onChange={(framework) => { void handleFrameworkChange(framework); }} value={activeRun.framework} /></div>
                 <div className="export-trigger-group">
-                  <motion.button className="glass-button export-button" onClick={() => setExportStudioTarget("excel")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">↓</span> Export Excel</motion.button>
-                  <motion.button className="glass-button export-button" onClick={() => setExportStudioTarget("powerbi")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">◈</span> Power BI Pack</motion.button>
+                  <motion.button className="glass-button export-button" disabled={runSummary?.status === "INGESTION_FAILED"} onClick={() => setExportStudioTarget("excel")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">↓</span> Export Excel</motion.button>
+                  <motion.button className="glass-button export-button" disabled={runSummary?.status === "INGESTION_FAILED"} onClick={() => setExportStudioTarget("powerbi")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">◈</span> Power BI Pack</motion.button>
                 </div>
               </div>
             </section>
+            {runSummary?.status === "INGESTION_FAILED" && (
+              <div className="ingestion-failed-banner" role="alert">
+                <span className="status-pill ingestion-failed">BLOCKED</span>
+                <div>
+                  <strong>Exports disabled — ingestion failed</strong>
+                  <p>
+                    {activeRun.audit_exceptions.find((exc) => exc.code === "INGESTION_FAILED")?.message ??
+                      "Critical amount parse errors or zero non-zero numeric rows were detected. Review Checks & Exceptions for details."}
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="workspace-tabs-wrap">
               <GlassSegmentedControl
@@ -724,7 +766,17 @@ export default function App() {
             </div>
             <AnimatePresence mode="wait" initial={false}>
             <motion.div className="workspace-view" key={activeTab} initial={{ opacity: 0, y: 7, filter: "blur(4px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -4, filter: "blur(3px)" }} transition={MICRO_TRANSITION}>
-              {activeTab === "Statements" && <StatementsView onInspect={setAuditSelection} statements={activeRun.statements} />}
+              {activeTab === "Statements" && (
+                <StatementsView
+                  onInspect={setAuditSelection}
+                  onReviewUnmapped={() => {
+                    setMappingUnmappedOnly(true);
+                    setActiveTab("Ledger Mapping");
+                  }}
+                  statements={activeRun.statements}
+                  unmappedCount={unmappedCount}
+                />
+              )}
               {activeTab === "Ratios" && <RatiosView ratios={activeRun.ratios} />}
               {activeTab === "Checks & Exceptions" && (
                 <ChecksView
@@ -737,7 +789,18 @@ export default function App() {
                   showFailedOnly={showFailedChecksOnly}
                 />
               )}
-              {activeTab === "Ledger Mapping" && <MappingView canonicalCodes={canonicalCodes} mappings={activeRun.mappings} onSave={(overrides) => { void handleMappingSave(overrides); }} saving={isRecomputing} />}
+              {activeTab === "Ledger Mapping" && (
+                <MappingView
+                  canonicalCodes={canonicalCodes}
+                  mappings={activeRun.mappings}
+                  onSave={(overrides) => {
+                    void handleMappingSave(overrides);
+                  }}
+                  onToggleUnmappedOnly={setMappingUnmappedOnly}
+                  saving={isRecomputing}
+                  unmappedOnly={mappingUnmappedOnly}
+                />
+              )}
             </motion.div>
             </AnimatePresence>
           </div>

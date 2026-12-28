@@ -19,23 +19,45 @@ from balanciv.engine.statements._shared import add_figures, line, period_rows, s
 
 _INPUT_CODES = (
     "REVENUE",
+    "OTHER_INCOME",
     "COST_OF_GOODS_SOLD",
     "EMPLOYEE_BENEFITS",
     "DEPRECIATION_AMORTIZATION",
+    "OPERATING_EXPENSES",
     "INTEREST_EXPENSE",
     "OTHER_OPERATING_EXPENSES",
+    "SHARE_OF_JV_ASSOCIATES",
+    "EXCEPTIONAL_ITEMS",
     "TAX_EXPENSE",
     "MINORITY_INTEREST",
 )
-_ORDER = {code: index for index, code in enumerate(_INPUT_CODES)}
-_ORDER.update(
-    {
-        "GROSS_PROFIT": 2,
-        "PROFIT_BEFORE_TAX": 7,
-        "PROFIT_AFTER_TAX": 9,
-        "NET_PROFIT": 11,
-    }
+_EXPENSE_CODES = (
+    "COST_OF_GOODS_SOLD",
+    "EMPLOYEE_BENEFITS",
+    "DEPRECIATION_AMORTIZATION",
+    "OPERATING_EXPENSES",
+    "INTEREST_EXPENSE",
+    "OTHER_OPERATING_EXPENSES",
+    "EXCEPTIONAL_ITEMS",
 )
+_ORDER = {
+    "REVENUE": 0,
+    "OTHER_INCOME": 1,
+    "COST_OF_GOODS_SOLD": 2,
+    "GROSS_PROFIT": 3,
+    "EMPLOYEE_BENEFITS": 4,
+    "DEPRECIATION_AMORTIZATION": 5,
+    "OPERATING_EXPENSES": 6,
+    "INTEREST_EXPENSE": 7,
+    "OTHER_OPERATING_EXPENSES": 8,
+    "SHARE_OF_JV_ASSOCIATES": 9,
+    "EXCEPTIONAL_ITEMS": 10,
+    "PROFIT_BEFORE_TAX": 11,
+    "TAX_EXPENSE": 12,
+    "PROFIT_AFTER_TAX": 13,
+    "MINORITY_INTEREST": 14,
+    "NET_PROFIT": 15,
+}
 
 
 def build_pnl(
@@ -92,21 +114,32 @@ def build_pnl(
             )
         )
 
-    pbt_codes = ["REVENUE"]
+    pbt_codes: list[str] = []
+    pbt_terms: list[tuple[Figure, int]] = []
     if revenue is not None:
-        pbt_terms: list[tuple[Figure, int]] = [(revenue, 1)]
-        for code in _INPUT_CODES[1:6]:
-            input_figure = figures.get(code)
-            if input_figure is not None:
-                pbt_terms.append((input_figure, -1))
-                pbt_codes.append(code)
+        pbt_terms.append((revenue, 1))
+        pbt_codes.append("REVENUE")
+        for add_code in ("OTHER_INCOME", "SHARE_OF_JV_ASSOCIATES"):
+            add_figure = figures.get(add_code)
+            if add_figure is not None:
+                pbt_terms.append((add_figure, 1))
+                pbt_codes.append(add_code)
+        for exp_code in _EXPENSE_CODES:
+            exp_figure = figures.get(exp_code)
+            if exp_figure is not None:
+                pbt_terms.append((exp_figure, -1))
+                pbt_codes.append(exp_code)
         pbt = add_figures(
             pbt_terms,
-            label="Profit before tax = revenue - operating and finance expenses",
+            label=(
+                "Profit before tax = revenue + other income + share of JV/associates "
+                "- operating, finance, and exceptional expenses"
+            ),
             input_refs=tuple(pbt_codes),
         )
     else:
         pbt = add_figures((), label="Profit before tax", input_refs=("REVENUE",))
+        pbt_codes = ["REVENUE"]
     lines.append(
         line(
             "PROFIT_BEFORE_TAX",

@@ -89,7 +89,7 @@ def test_valid_fixture_has_exact_decimal_outputs_for_all_15_ratios() -> None:
         "ASSET_TURNOVER": _divide("13500000", "10925000"),
         "INVENTORY_TURNOVER": _divide("7000000", "1900000"),
         "RECEIVABLES_TURNOVER": _divide("13500000", "2400000"),
-        "OPERATING_CASH_FLOW_MARGIN": _divide("2150000", "13500000"),
+        "OPERATING_CASH_FLOW_MARGIN": _divide("2370000", "13500000"),
     }
 
     assert len(first) == 15

@@ -144,6 +144,7 @@ def _ratio(
     formula: str,
     unit: RatioUnit,
     source_figures: Sequence[Figure | None],
+    require_positive_denominator: bool = False,
 ) -> RatioResult:
     """Divide Money operands safely and preserve all source links."""
     sources = _unique_sources(source_figures)
@@ -181,6 +182,18 @@ def _ratio(
                 code="RATIO_ZERO_DENOMINATOR",
                 severity=Severity.ERROR,
                 message=f"Cannot compute {name} for {period}; {denominator_ref} is zero.",
+                source_ref=sources[-1] if sources else None,
+            )
+        )
+    elif require_positive_denominator and denominator.amount < 0:
+        exceptions.append(
+            AuditException(
+                code="RATIO_NEGATIVE_OR_ZERO_EQUITY",
+                severity=Severity.WARNING,
+                message=(
+                    f"Cannot compute {name} for {period}; "
+                    f"{denominator_ref} is negative ({denominator.amount})."
+                ),
                 source_ref=sources[-1] if sources else None,
             )
         )
@@ -224,6 +237,28 @@ def _sum_money(values: Sequence[Money | None]) -> Money | None:
     if not values or any(value is None for value in values):
         return None
     present = tuple(value for value in values if value is not None)
+    try:
+        total = present[0]
+        for value in present[1:]:
+            total = total + value
+    except CurrencyMismatchError:
+        return None
+    return total
+
+
+_DEBT_CODES: tuple[str, ...] = (
+    "BORROWINGS",
+    "CURRENT_BORROWINGS",
+    "NON_CURRENT_LEASE_LIABILITIES",
+    "CURRENT_LEASE_LIABILITIES",
+)
+
+
+def _sum_present_money(values: Sequence[Money | None]) -> Money | None:
+    """Sum all non-None Money operands (used for Total Debt across BS debt/lease lines)."""
+    present = [v for v in values if v is not None]
+    if not present:
+        return None
     try:
         total = present[0]
         for value in present[1:]:
@@ -301,7 +336,7 @@ def compute_ratios(
             "CASH_AND_CASH_EQUIVALENTS",
             "INVENTORIES",
             "TRADE_RECEIVABLES",
-            "BORROWINGS",
+            *_DEBT_CODES,
             "TOTAL_ASSETS",
             "EQUITY_TOTAL",
         )
@@ -326,7 +361,8 @@ def compute_ratios(
     current_liabilities = _figure_value(bs_figures["CURRENT_LIABILITIES"])
     cash = _figure_value(bs_figures["CASH_AND_CASH_EQUIVALENTS"])
     inventory = _figure_value(bs_figures["INVENTORIES"])
-    borrowings = _figure_value(bs_figures["BORROWINGS"])
+    debt_figures = tuple(bs_figures[code] for code in _DEBT_CODES)
+    borrowings = _sum_present_money(tuple(_figure_value(fig) for fig in debt_figures))
     closing_assets = _figure_value(bs_figures["TOTAL_ASSETS"])
     closing_equity = _figure_value(bs_figures["EQUITY_TOTAL"])
     total_assets, total_assets_ref = _average_balance(
@@ -373,6 +409,7 @@ def compute_ratios(
         formula: str,
         unit: RatioUnit,
         source_figures: Sequence[Figure | None],
+        require_positive_denominator: bool = False,
     ) -> None:
         rows.append(
             _ratio(
@@ -387,21 +424,69 @@ def compute_ratios(
                 formula=formula,
                 unit=unit,
                 source_figures=source_figures,
+                require_positive_denominator=require_positive_denominator,
             )
         )
 
-    add(
-        "GROSS_MARGIN",
-        "Gross Margin",
-        RatioCategory.PROFITABILITY,
-        gross_profit,
-        revenue,
-        "Gross profit",
-        "Revenue",
-        "Gross profit / Revenue",
-        "%",
-        (pnl_figures["GROSS_PROFIT"], pnl_figures["REVENUE"]),
-    )
+    if cogs is None or cogs.amount == 0:
+        gm_sources = _unique_sources(
+            (
+                pnl_figures["GROSS_PROFIT"],
+                pnl_figures["COST_OF_GOODS_SOLD"],
+                pnl_figures["REVENUE"],
+            )
+        )
+        gm_exc = (
+            *_source_exceptions(
+                (pnl_figures["GROSS_PROFIT"], pnl_figures["COST_OF_GOODS_SOLD"])
+            ),
+            AuditException(
+                code="RATIO_MISSING_INPUT",
+                severity=Severity.WARNING,
+                message=(
+                    f"Cannot compute Gross Margin for {period}; "
+                    "cost of goods sold is unmapped or zero."
+                ),
+                source_ref=gm_sources[0] if gm_sources else None,
+            ),
+        )
+        rows.append(
+            RatioResult(
+                code="GROSS_MARGIN",
+                name="Gross Margin",
+                category=RatioCategory.PROFITABILITY,
+                period=period,
+                value=None,
+                unit="%",
+                formula="Gross profit / Revenue",
+                numerator_ref="Gross profit",
+                denominator_ref="Revenue",
+                numerator=gross_profit,
+                denominator=revenue,
+                trace=ComputationTrace(
+                    formula_label="Gross profit / Revenue (requires non-zero COGS)",
+                    input_refs=("Gross profit", "Revenue", "Cost of goods sold"),
+                    input_values=tuple(
+                        value for value in (gross_profit, revenue, cogs) if value is not None
+                    ),
+                ),
+                source_refs=gm_sources,
+                exceptions=gm_exc,
+            )
+        )
+    else:
+        add(
+            "GROSS_MARGIN",
+            "Gross Margin",
+            RatioCategory.PROFITABILITY,
+            gross_profit,
+            revenue,
+            "Gross profit",
+            "Revenue",
+            "Gross profit / Revenue",
+            "%",
+            (pnl_figures["GROSS_PROFIT"], pnl_figures["REVENUE"]),
+        )
     add(
         "EBITDA_MARGIN",
         "EBITDA Margin",
@@ -454,6 +539,7 @@ def compute_ratios(
         "Net profit / Average total equity",
         "%",
         (pnl_figures["NET_PROFIT"], bs_figures["EQUITY_TOTAL"], prior_figures["EQUITY_TOTAL"]),
+        require_positive_denominator=True,
     )
 
     add(
@@ -503,11 +589,12 @@ def compute_ratios(
         RatioCategory.LEVERAGE_SOLVENCY,
         borrowings,
         closing_equity,
-        "Borrowings",
+        "Total debt (borrowings + lease liabilities)",
         f"Closing total equity ({period})",
-        "Borrowings / Closing total equity",
+        "Total debt / Closing total equity",
         "x",
-        (bs_figures["BORROWINGS"], bs_figures["EQUITY_TOTAL"]),
+        (*debt_figures, bs_figures["EQUITY_TOTAL"]),
+        require_positive_denominator=True,
     )
     add(
         "DEBT_TO_ASSETS",
@@ -515,11 +602,11 @@ def compute_ratios(
         RatioCategory.LEVERAGE_SOLVENCY,
         borrowings,
         closing_assets,
-        "Borrowings",
+        "Total debt (borrowings + lease liabilities)",
         f"Closing total assets ({period})",
-        "Borrowings / Closing total assets",
+        "Total debt / Closing total assets",
         "%",
-        (bs_figures["BORROWINGS"], bs_figures["TOTAL_ASSETS"]),
+        (*debt_figures, bs_figures["TOTAL_ASSETS"]),
     )
     add(
         "INTEREST_COVERAGE",

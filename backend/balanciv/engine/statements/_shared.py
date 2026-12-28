@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
+from balanciv.engine.ingest.common import period_sort_key
 from balanciv.engine.model import (
     EXCEPTION_CODES,
     AuditException,
@@ -151,7 +152,7 @@ def period_rows(rows: Sequence[LedgerRow], period: str) -> tuple[LedgerRow, ...]
 
 
 def periods(rows: Sequence[LedgerRow]) -> tuple[str, ...]:
-    return tuple(sorted({row.period for row in rows}))
+    return tuple(sorted({row.period for row in rows}, key=period_sort_key))
 
 
 def as_money_sum(figures: Sequence[Figure], *, label: str) -> Money | None:

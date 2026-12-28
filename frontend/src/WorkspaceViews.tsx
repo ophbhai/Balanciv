@@ -34,6 +34,8 @@ export interface AuditSelection {
 
 interface StatementsViewProps {
   statements: Statement[];
+  unmappedCount?: number;
+  onReviewUnmapped?: () => void;
   onInspect: (selection: AuditSelection) => void;
 }
 
@@ -91,7 +93,12 @@ function AmountCell({ value, currency }: { value: MoneyValue | null; currency: s
   );
 }
 
-export function StatementsView({ statements, onInspect }: StatementsViewProps) {
+export function StatementsView({
+  statements,
+  unmappedCount = 0,
+  onReviewUnmapped,
+  onInspect,
+}: StatementsViewProps) {
   const [selectedPeriod, setSelectedPeriod] = useState("ALL");
   const [selectedType, setSelectedType] = useState<Statement["statement_type"]>("PROFIT_AND_LOSS");
   const periods = useMemo(
@@ -160,6 +167,27 @@ export function StatementsView({ statements, onInspect }: StatementsViewProps) {
         size="sm"
         value={selectedType}
       />
+
+      {unmappedCount > 0 && (
+        <div className="glass-panel unmapped-warning-banner" role="status">
+          <div className="unmapped-warning-copy">
+            <span aria-hidden="true" className="unmapped-warning-dot" />
+            <p>
+              Incomplete statements: {unmappedCount} line {unmappedCount === 1 ? "item is" : "items are"} unmapped and excluded from totals below. Map {unmappedCount === 1 ? "it" : "them"} to finalize accurate numbers.
+            </p>
+          </div>
+          {onReviewUnmapped && (
+            <motion.button
+              className="glass-button unmapped-review-button"
+              onClick={onReviewUnmapped}
+              type="button"
+              whileTap={TAP_SCALE}
+            >
+              Review &amp; Map {unmappedCount} {unmappedCount === 1 ? "Item" : "Items"}
+            </motion.button>
+          )}
+        </div>
+      )}
 
       <AnimatePresence mode="wait" initial={false}>
       {visibleStatements.length === 0 ? (
@@ -306,14 +334,55 @@ export function RatiosView({ ratios }: { ratios: RatioResult[] }) {
   );
 }
 
-function CheckCard({ check, highlighted = false }: { check: CheckResult; highlighted?: boolean }) {
+function resolveCheckStatus(check: CheckResult): string {
+  return (check.status || (check.passed ? "PASS" : "FAIL")).toUpperCase();
+}
+
+function checkStatusClass(status: string): string {
+  if (status === "PASS") return "status-pill pass";
+  if (status === "BLOCKED") return "status-pill blocked";
+  if (status === "NOT_RUN") return "status-pill not-run";
+  if (status === "NOT_APPLICABLE") return "status-pill not-applicable";
+  return "status-pill fail";
+}
+
+function checkStatusLabel(status: string): string {
+  if (status === "NOT_APPLICABLE") return "NOT APPLICABLE";
+  if (status === "NOT_RUN") return "NOT RUN";
+  return status;
+}
+
+function CheckCard({
+  check,
+  highlighted = false,
+  fallbackScaleLabel,
+}: {
+  check: CheckResult;
+  highlighted?: boolean;
+  fallbackScaleLabel?: string;
+}) {
+  const status = resolveCheckStatus(check);
+  const diffScaleLabel =
+    check.difference && check.difference.scale === "UNITS" && fallbackScaleLabel && fallbackScaleLabel !== "Units"
+      ? fallbackScaleLabel
+      : check.difference?.scale_label;
   return (
     <article className={highlighted ? "check-row highlighted" : "check-row"}>
       <div className="check-status-cell">
-        <span className={check.passed ? "status-pill pass" : "status-pill fail"}>{check.passed ? "PASS" : "FAIL"}</span>
+        <span className={checkStatusClass(status)}>{checkStatusLabel(status)}</span>
       </div>
       <div className="check-copy">
-        <div className="check-title"><strong>{check.code}</strong>{check.difference ? <span>{formatMoney(check.difference, check.difference.currency === "INR")} <small className="scale-note">· {check.difference.scale_label}</small></span> : <span>No variance</span>}</div>
+        <div className="check-title">
+          <strong>{check.code}</strong>
+          {check.difference ? (
+            <span>
+              {formatMoney(check.difference, check.difference.currency === "INR")}
+              {diffScaleLabel ? <small className="scale-note"> · {diffScaleLabel}</small> : null}
+            </span>
+          ) : (
+            <span>—</span>
+          )}
+        </div>
         <p>{check.message}</p>
         {check.source_refs.length > 0 && <small>{check.source_refs.map(sourceLocation).join(" · ")}</small>}
       </div>
@@ -361,10 +430,25 @@ export function ChecksView({
   const checksPanelRef = useRef<HTMLElement>(null);
   const isControlled = controlledShowFailedOnly !== undefined && onToggleFailedOnly !== undefined;
   const showFailedOnly = isControlled ? controlledShowFailedOnly : internalShowFailedOnly;
-  const failedChecks = run.checks.filter((check) => !check.passed).length;
-  const failedLabel = failedChecks === 1 ? "1 failed check" : `${failedChecks} failed checks`;
+  const isIngestionFailed =
+    run.run.status === "INGESTION_FAILED" || run.status === "INGESTION_FAILED";
+  const ingestionFailureException = run.audit_exceptions.find(
+    (exc) => exc.code === "INGESTION_FAILED",
+  );
+  const failedChecks = run.checks.filter((check) => {
+    const status = resolveCheckStatus(check);
+    return status === "FAIL" || status === "BLOCKED" || status === "NOT_RUN";
+  }).length;
+  const failedLabel = isIngestionFailed
+    ? "INGESTION FAILED"
+    : failedChecks === 1
+      ? "1 failed check"
+      : `${failedChecks} failed checks`;
   const visibleChecks = showFailedOnly && failedChecks > 0
-    ? run.checks.filter((check) => !check.passed)
+    ? run.checks.filter((check) => {
+        const status = resolveCheckStatus(check);
+        return status === "FAIL" || status === "BLOCKED" || status === "NOT_RUN";
+      })
     : run.checks;
 
   function triggerFailedReveal() {
@@ -408,7 +492,9 @@ export function ChecksView({
     <section className="view-stack">
       <div className="view-heading-row">
         <div><p className="eyebrow">Integrity review</p><h2>Checks &amp; exceptions</h2></div>
-        {failedChecks === 0 ? (
+        {isIngestionFailed ? (
+          <span className="status-pill ingestion-failed">INGESTION FAILED</span>
+        ) : failedChecks === 0 ? (
           <span className="status-pill pass">All checks passed</span>
         ) : (
           <motion.button
@@ -430,6 +516,18 @@ export function ChecksView({
           </motion.button>
         )}
       </div>
+      {isIngestionFailed && (
+        <div className="ingestion-failed-banner" role="alert">
+          <span className="status-pill ingestion-failed">BLOCKED</span>
+          <div>
+            <strong>Ingestion failed — exports disabled</strong>
+            <p>
+              {ingestionFailureException?.message ??
+                "Critical amount parse errors or zero non-zero numeric rows detected. Trial balance totals and exports are blocked until resolved."}
+            </p>
+          </div>
+        </div>
+      )}
       <article className="glass-panel checks-panel" ref={checksPanelRef}>
         <div className="panel-heading">
           <div>
@@ -476,7 +574,16 @@ export function ChecksView({
                 layout
                 transition={{ ...LIQUID_SPRING, delay: Math.min(index * 0.02, 0.14) }}
               >
-                <CheckCard check={check} highlighted={!check.passed && highlightingFailed} />
+                <CheckCard
+                  check={check}
+                  fallbackScaleLabel={
+                    run.run.detected_scale_label ??
+                    (run.run.detected_scale && run.run.detected_scale !== "UNITS"
+                      ? run.run.detected_scale
+                      : undefined)
+                  }
+                  highlighted={!check.passed && highlightingFailed}
+                />
               </motion.div>
             ))}
           </AnimatePresence>
@@ -494,6 +601,8 @@ interface MappingViewProps {
   mappings: MappingItem[];
   canonicalCodes: string[];
   saving: boolean;
+  unmappedOnly?: boolean;
+  onToggleUnmappedOnly?: (next: boolean) => void;
   onSave: (allocations: Record<string, MappingAllocationInput[]>) => void;
 }
 
@@ -517,10 +626,28 @@ function allocationsEqual(a: MappingAllocationInput[], b: MappingAllocationInput
   );
 }
 
-export function MappingView({ mappings, canonicalCodes, saving, onSave }: MappingViewProps) {
+export function MappingView({
+  mappings,
+  canonicalCodes,
+  saving,
+  unmappedOnly: controlledUnmappedOnly,
+  onToggleUnmappedOnly,
+  onSave,
+}: MappingViewProps) {
   const [search, setSearch] = useState("");
-  const [unmappedOnly, setUnmappedOnly] = useState(false);
+  const [internalUnmappedOnly, setInternalUnmappedOnly] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, MappingAllocationInput[]>>({});
+  const isUnmappedControlled =
+    controlledUnmappedOnly !== undefined && onToggleUnmappedOnly !== undefined;
+  const unmappedOnly = isUnmappedControlled ? controlledUnmappedOnly : internalUnmappedOnly;
+
+  function setUnmappedFilter(next: boolean) {
+    if (isUnmappedControlled) {
+      onToggleUnmappedOnly(next);
+    } else {
+      setInternalUnmappedOnly(next);
+    }
+  }
 
   useEffect(() => {
     const initialDrafts: Record<string, MappingAllocationInput[]> = {};
@@ -530,17 +657,47 @@ export function MappingView({ mappings, canonicalCodes, saving, onSave }: Mappin
     setDrafts(initialDrafts);
   }, [mappings]);
 
-  const filteredMappings = mappings.filter((mapping) => {
-    const query = search.trim().toLocaleLowerCase();
-    const allocs = drafts[mapping.source_account_name] ?? initialAllocationsFor(mapping);
-    const allocText = allocs.map((a) => `${a.canonical_key} ${a.percentage}%`).join(" ");
-    const matchesSearch = query.length === 0 ||
-      mapping.source_account_name.toLocaleLowerCase().includes(query) ||
-      mapping.source_account_code.toLocaleLowerCase().includes(query) ||
-      (mapping.canonical_code ?? "").toLocaleLowerCase().includes(query) ||
-      allocText.toLocaleLowerCase().includes(query);
-    return matchesSearch && (!unmappedOnly || mapping.status === "UNMAPPED");
-  });
+  // Deduplicate identical accounts across multiple periods so 27 accounts x 3 periods
+  // render as 27 clean rows with a compact period badge.
+  const deduplicatedMappings = (() => {
+    const grouped = new Map<string, { item: MappingItem; periods: string[] }>();
+    for (const mapping of mappings) {
+      const key = `${mapping.source_account_name}||${mapping.source_account_code}||${mapping.status}||${mapping.canonical_code ?? ""}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        if (mapping.period && !existing.periods.includes(mapping.period)) {
+          existing.periods.push(mapping.period);
+        }
+      } else {
+        grouped.set(key, {
+          item: mapping,
+          periods: mapping.period ? [mapping.period] : [],
+        });
+      }
+    }
+    return Array.from(grouped.values());
+  })();
+
+  const unmappedTotal = deduplicatedMappings.filter(
+    (entry) => entry.item.status === "UNMAPPED",
+  ).length;
+  const filteredMappings = deduplicatedMappings
+    .filter(({ item: mapping }) => {
+      const query = search.trim().toLocaleLowerCase();
+      const allocs = drafts[mapping.source_account_name] ?? initialAllocationsFor(mapping);
+      const allocText = allocs.map((a) => `${a.canonical_key} ${a.percentage}%`).join(" ");
+      const matchesSearch = query.length === 0 ||
+        mapping.source_account_name.toLocaleLowerCase().includes(query) ||
+        mapping.source_account_code.toLocaleLowerCase().includes(query) ||
+        (mapping.canonical_code ?? "").toLocaleLowerCase().includes(query) ||
+        allocText.toLocaleLowerCase().includes(query);
+      return matchesSearch && (!unmappedOnly || mapping.status === "UNMAPPED");
+    })
+    .sort((a, b) => {
+      const aUnmapped = a.item.status === "UNMAPPED" ? 0 : 1;
+      const bUnmapped = b.item.status === "UNMAPPED" ? 0 : 1;
+      return aUnmapped - bUnmapped;
+    });
 
   const changedAllocations = mappings.reduce<Record<string, MappingAllocationInput[]>>(
     (changed, mapping) => {
@@ -565,20 +722,27 @@ export function MappingView({ mappings, canonicalCodes, saving, onSave }: Mappin
       <article className="glass-panel mapping-panel">
         <div className="mapping-toolbar">
           <label className="search-control"><span className="search-icon" aria-hidden="true">⌕</span><input aria-label="Search ledger accounts" onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Search accounts or codes" value={search} /></label>
-          <motion.button className={unmappedOnly ? "filter-pill selected" : "filter-pill"} onClick={() => setUnmappedOnly((value) => !value)} type="button" whileTap={TAP_SCALE}>
-            <span className="filter-dot" />Unmapped only <span className="filter-count">{mappings.filter((mapping) => mapping.status === "UNMAPPED").length}</span>
+          <motion.button className={unmappedOnly ? "filter-pill selected" : "filter-pill"} onClick={() => setUnmappedFilter(!unmappedOnly)} type="button" whileTap={TAP_SCALE}>
+            <span className="filter-dot" />Unmapped only <span className="filter-count">{unmappedTotal}</span>
           </motion.button>
         </div>
         <div className="table-scroll">
           <table className="data-table mapping-table">
-            <thead><tr><th scope="col">Source account</th><th scope="col">Source code</th><th scope="col">Status</th><th scope="col">Canonical mapping</th><th className="numeric" scope="col">Confidence</th></tr></thead>
+            <thead><tr><th scope="col">Source account</th><th scope="col">Source code</th><th scope="col">Period(s)</th><th scope="col">Status</th><th scope="col">Canonical mapping</th><th className="numeric" scope="col">Confidence</th></tr></thead>
             <tbody>
-              {filteredMappings.map((mapping, index) => {
+              {filteredMappings.map(({ item: mapping, periods }, index) => {
                 const currentAllocations = drafts[mapping.source_account_name] ?? initialAllocationsFor(mapping);
+                const periodBadge =
+                  periods.length === 0
+                    ? "—"
+                    : periods.length === 1
+                      ? periods[0]
+                      : `${periods.length} periods`;
                 return (
                   <tr key={`${mapping.source_account_name}-${mapping.source_account_code}-${index}`}>
                     <td><strong>{mapping.source_account_name}</strong><small className="mobile-source-code">{mapping.source_account_code}</small></td>
                     <td className="mono-cell">{mapping.source_account_code}</td>
+                    <td><span className="status-pill not-applicable">{periodBadge}</span></td>
                     <td><span className={`status-pill mapping-${mapping.status.toLowerCase()}`}>{mapping.status}</span></td>
                     <td>
                       <MappingMultiSelect
@@ -657,9 +821,32 @@ export function AuditDrawer({ selection, onClose }: { selection: AuditSelection 
   );
 }
 
-export function selectedRunSummary(run: RunSnapshot): { passed: boolean; exceptionCount: number } {
+export function selectedRunSummary(run: RunSnapshot): {
+  status: "PASS" | "FAIL" | "INGESTION_FAILED";
+  passed: boolean;
+  exceptionCount: number;
+  blockedCount: number;
+  notApplicableCount: number;
+} {
+  const isIngestionFailed =
+    run.run.status === "INGESTION_FAILED" || run.status === "INGESTION_FAILED";
+  const blockedCount = run.checks.filter((check) => {
+    const s = resolveCheckStatus(check);
+    return s === "BLOCKED" || s === "NOT_RUN";
+  }).length;
+  const notApplicableCount = run.checks.filter(
+    (check) => resolveCheckStatus(check) === "NOT_APPLICABLE",
+  ).length;
+  const hasRealFailure = run.checks.some((check) => {
+    const s = resolveCheckStatus(check);
+    return s === "FAIL" || s === "BLOCKED" || s === "NOT_RUN";
+  });
+  const passed = !isIngestionFailed && run.checks.length > 0 && !hasRealFailure;
   return {
-    passed: run.checks.length > 0 && run.checks.every((check) => check.passed),
+    status: isIngestionFailed ? "INGESTION_FAILED" : passed ? "PASS" : "FAIL",
+    passed,
     exceptionCount: run.audit_exceptions.length,
+    blockedCount,
+    notApplicableCount,
   };
 }

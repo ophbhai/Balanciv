@@ -456,7 +456,20 @@ def _ratio_formula(
     current_liabilities = ref("Balance Sheet", bs_rows, "CURRENT_LIABILITIES")
     cash = ref("Balance Sheet", bs_rows, "CASH_AND_CASH_EQUIVALENTS")
     inventory = ref("Balance Sheet", bs_rows, "INVENTORIES")
-    debt = ref("Balance Sheet", bs_rows, "BORROWINGS")
+    _debt_codes = (
+        "BORROWINGS",
+        "CURRENT_BORROWINGS",
+        "NON_CURRENT_LEASE_LIABILITIES",
+        "CURRENT_LEASE_LIABILITIES",
+    )
+    debt_refs = [
+        r for code in _debt_codes if (r := ref("Balance Sheet", bs_rows, code)) is not None
+    ]
+    debt: str | None = (
+        None
+        if not debt_refs
+        else (debt_refs[0] if len(debt_refs) == 1 else f"SUM({','.join(debt_refs)})")
+    )
     assets = average_ref("TOTAL_ASSETS")
     equity = average_ref("EQUITY_TOTAL")
     avg_inventory = average_ref("INVENTORIES")
@@ -475,7 +488,12 @@ def _ratio_formula(
     if result.code == "ROA":
         return required((pat, assets), pat or "0", assets or "0")
     if result.code == "ROE":
-        return required((pat, equity), pat or "0", equity or "0")
+        if pat is None or equity is None:
+            return "=NA()"
+        return (
+            f"=IF(COUNT({pat},{equity})=2,"
+            f'IF({equity}<=0,"NM",{pat}/{equity}),NA())'
+        )
     if result.code == "CURRENT_RATIO":
         return required(
             (current_assets, current_liabilities), current_assets or "0", current_liabilities or "0"
@@ -489,10 +507,18 @@ def _ratio_formula(
         return required((cash, current_liabilities), cash or "0", current_liabilities or "0")
     if result.code == "DEBT_TO_EQUITY":
         closing_equity = ref("Balance Sheet", bs_rows, "EQUITY_TOTAL")
-        return required((debt, closing_equity), debt or "0", closing_equity or "0")
+        if not debt_refs or debt is None or closing_equity is None:
+            return "=NA()"
+        joined = ",".join((*debt_refs, closing_equity))
+        return (
+            f"=IF(COUNT({joined})={len(debt_refs) + 1},"
+            f'IF({closing_equity}<=0,"NM",{debt}/{closing_equity}),NA())'
+        )
     if result.code == "DEBT_TO_ASSETS":
         closing_assets = ref("Balance Sheet", bs_rows, "TOTAL_ASSETS")
-        return required((debt, closing_assets), debt or "0", closing_assets or "0")
+        if not debt_refs or debt is None or closing_assets is None:
+            return "=NA()"
+        return required((*debt_refs, closing_assets), debt, closing_assets)
     if result.code == "INTEREST_COVERAGE":
         numerator = f"({pbt}+{interest})" if pbt and interest else "0"
         return required((pbt, interest), numerator, interest or "0")
@@ -559,7 +585,20 @@ def _write_ratios(
         sheet.cell(row_number, 2, first.category.value)
         sheet.cell(row_number, 3, first.name)
         sheet.cell(row_number, 4, first.unit)
-        sheet.cell(row_number, 5, first.formula)
+        formula_text = (
+            first.formula.replace("Average ", "Closing ")
+            if len(periods) == 1
+            and code
+            in {
+                "ROA",
+                "ROE",
+                "ASSET_TURNOVER",
+                "INVENTORY_TURNOVER",
+                "RECEIVABLES_TURNOVER",
+            }
+            else first.formula
+        )
+        sheet.cell(row_number, 5, formula_text)
         sheet.cell(row_number, 6, first.numerator_ref)
         sheet.cell(row_number, 7, first.denominator_ref)
         sheet.cell(row_number, 8, "; ".join(source.location for source in sources))
@@ -605,7 +644,13 @@ def _write_summary(
     framework = statements[0].framework.value if statements else ""
     currency = statements[0].currency.value if statements else ""
     scale = statements[0].scale.label if statements else ""
-    sheet.cell(2, 1, f"Framework: {framework} | Currency: {currency} | Scale: {scale}")
+    cf_note = (
+        " | Cash Flow: Summary / Unavailable "
+        "(single-period TB requires opening and closing balances)"
+        if len(periods) == 1
+        else ""
+    )
+    sheet.cell(2, 1, f"Framework: {framework} | Currency: {currency} | Scale: {scale}{cf_note}")
     sheet.cell(2, 1).font = Font(italic=True, color="526579")
     summary_headers = ("Period", "Revenue", "Net profit", "Total assets", "Formula links")
     for column, value in enumerate(summary_headers, start=1):
@@ -634,7 +679,7 @@ def _write_summary(
     _style_header(sheet, check_header_row, 1, len(check_headers))
     status_rows: list[tuple[str, str, str, Decimal | None, str]] = [
         (
-            "PASS" if check.passed else "FAIL",
+            check.status or ("PASS" if check.passed else "FAIL"),
             check.code,
             check.message,
             None if check.difference is None else check.difference.amount,

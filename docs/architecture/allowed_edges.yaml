@@ -1,0 +1,46 @@
+# Allowed dependency edges derived from Balanciv v2 V1.3 block isolation rules.
+version: 1
+packages:
+  kernel:
+    allowed: []
+    note: "Pure stateless shared kernel K: stdlib + pydantic only."
+  balanciv_ocr:
+    allowed:
+      - kernel
+      - governor
+      - trust
+      - db.audit
+    note: "S-OCR isolated from mapping, taxonomy, verify, compiler, engine, exports, api."
+  grid:
+    allowed:
+      - kernel
+    note: "B3 grid normalizer imports K only."
+  compiler:
+    allowed:
+      - kernel
+      - grid
+      - extractors
+    note: "B4 reaches S-OCR only through OcrClient protocol (never imports balanciv_ocr directly)."
+  verify:
+    allowed:
+      - kernel
+      - assurance
+      - workspace
+    note: "B7 has zero AI imports."
+  connectors:
+    allowed:
+      - kernel
+      - db.audit
+      - extractors
+    note: "Connectors emit RawEnvelope/TableBlock drafts only; never write postings."
+  exports_v2:
+    allowed:
+      - kernel
+      - verify
+      - mapping_v2
+    note: "B8 reads approved/gated data only."
+  learning:
+    allowed:
+      - kernel
+      - db.audit
+    note: "B10 anonymised learning loop store is isolated."
