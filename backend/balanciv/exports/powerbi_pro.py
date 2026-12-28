@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
+from balanciv.catalog_v2.data import ALL_CATALOG_V2
 from balanciv.engine.ingest.common import parse_period_label
 
 TABLES_SUBDIR = Path("semantic_model") / "definition" / "tables"
@@ -490,6 +491,27 @@ STATEMENT_LAYOUT_ROWS: tuple[StatementLayoutRow, ...] = (
         False,
     ),
 )
+
+_EXISTING_LAYOUT_KEYS = {row.line_key for row in STATEMENT_LAYOUT_ROWS}
+_STMT_TYPE_MAP: Mapping[str, str] = {
+    "PL": "PROFIT_AND_LOSS",
+    "BS": "BALANCE_SHEET",
+    "CF": "CASH_FLOW",
+}
+_V2_EXTRA_LAYOUT_ROWS: tuple[StatementLayoutRow, ...] = tuple(
+    StatementLayoutRow(
+        entry.code,
+        entry.label,
+        _STMT_TYPE_MAP.get(entry.statement, "BALANCE_SHEET"),
+        entry.schedule_iii.get("div2") or entry.section.replace("_", " ").title(),
+        1000 + entry.report_order,
+        entry.sign_multiplier,
+        entry.derived,
+    )
+    for entry in ALL_CATALOG_V2
+    if entry.code not in _EXISTING_LAYOUT_KEYS
+)
+STATEMENT_LAYOUT_ROWS = (*STATEMENT_LAYOUT_ROWS, *_V2_EXTRA_LAYOUT_ROWS)
 
 STATEMENT_LAYOUT_BY_KEY: Mapping[str, StatementLayoutRow] = {
     row.line_key: row for row in STATEMENT_LAYOUT_ROWS

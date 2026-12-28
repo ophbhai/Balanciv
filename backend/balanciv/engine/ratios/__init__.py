@@ -8,6 +8,12 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
+from balanciv.catalog_v2.rollup import (
+    V2_ALL_DEBT_CODES,
+    V2_INVENTORY_CODES,
+    V2_RECEIVABLE_CODES,
+    v2_rollup_bucket,
+)
 from balanciv.engine.model import (
     EXCEPTION_CODES,
     AuditException,
@@ -105,6 +111,22 @@ def _statement_figure(statement: Statement, code: str) -> Figure | None:
         return statement[code].figure
     except KeyError:
         return None
+
+
+def _first_figure(statement: Statement, *codes: str) -> Figure | None:
+    for code in codes:
+        fig = _statement_figure(statement, code)
+        if fig is not None:
+            return fig
+    return None
+
+
+def _sum_statement_codes(statement: Statement, codes: frozenset[str] | set[str]) -> Money | None:
+    values: list[Money] = []
+    for stmt_line in statement.lines:
+        if stmt_line.code in codes and stmt_line.figure.value is not None:
+            values.append(stmt_line.figure.value)
+    return _sum_present_money(tuple(values))
 
 
 def _figure_value(figure: Figure | None) -> Money | None:
@@ -324,6 +346,8 @@ def compute_ratios(
             "GROSS_PROFIT",
             "PROFIT_BEFORE_TAX",
             "NET_PROFIT",
+            "PROFIT_FOR_PERIOD",
+            "EBITDA",
             "INTEREST_EXPENSE",
             "DEPRECIATION_AMORTIZATION",
         )
@@ -332,39 +356,79 @@ def compute_ratios(
         code: _statement_figure(bs, code)
         for code in (
             "CURRENT_ASSETS",
+            "TOTAL_CURRENT_ASSETS",
             "CURRENT_LIABILITIES",
+            "TOTAL_CURRENT_LIABILITIES",
             "CASH_AND_CASH_EQUIVALENTS",
             "INVENTORIES",
             "TRADE_RECEIVABLES",
             *_DEBT_CODES,
             "TOTAL_ASSETS",
             "EQUITY_TOTAL",
+            "TOTAL_EQUITY",
         )
     }
     cf_figures = {"CASH_FROM_OPERATIONS": _statement_figure(cf, "CASH_FROM_OPERATIONS")}
     prior_figures = {
         code: _statement_figure(prior_bs, code) if prior_bs is not None else None
-        for code in ("TOTAL_ASSETS", "EQUITY_TOTAL", "INVENTORIES", "TRADE_RECEIVABLES")
+        for code in (
+            "TOTAL_ASSETS",
+            "EQUITY_TOTAL",
+            "TOTAL_EQUITY",
+            "INVENTORIES",
+            "TRADE_RECEIVABLES",
+        )
     }
 
     revenue = _figure_value(pnl_figures["REVENUE"])
+    if revenue is None:
+        rev_v2_codes = {
+            ln.code for ln in pnl.lines if v2_rollup_bucket(ln.code) == "revenue"
+        }
+        revenue = _sum_statement_codes(pnl, rev_v2_codes)
     cogs = _figure_value(pnl_figures["COST_OF_GOODS_SOLD"])
+    if cogs is None:
+        cogs_v2_codes = {ln.code for ln in pnl.lines if v2_rollup_bucket(ln.code) == "cogs"}
+        cogs = _sum_statement_codes(pnl, cogs_v2_codes)
     gross_profit = _figure_value(pnl_figures["GROSS_PROFIT"])
     pbt = _figure_value(pnl_figures["PROFIT_BEFORE_TAX"])
-    pat = _figure_value(pnl_figures["NET_PROFIT"])
+    pat = _figure_value(_first_figure(pnl, "NET_PROFIT", "PROFIT_FOR_PERIOD"))
     interest = _figure_value(pnl_figures["INTEREST_EXPENSE"])
+    if interest is None:
+        fin_codes = {ln.code for ln in pnl.lines if v2_rollup_bucket(ln.code) == "finance_costs"}
+        interest = _sum_statement_codes(pnl, fin_codes)
     depreciation = _figure_value(pnl_figures["DEPRECIATION_AMORTIZATION"])
-    ebitda = _sum_money((pbt, interest, depreciation))
+    if depreciation is None:
+        da_codes = {
+            ln.code
+            for ln in pnl.lines
+            if v2_rollup_bucket(ln.code) in {"depreciation_amortisation", "impairment"}
+        }
+        depreciation = _sum_statement_codes(pnl, da_codes)
+    ebitda = _figure_value(pnl_figures["EBITDA"])
+    if ebitda is None:
+        ebitda = _sum_money((pbt, interest, depreciation))
     ebit = _sum_money((pbt, interest))
 
-    current_assets = _figure_value(bs_figures["CURRENT_ASSETS"])
-    current_liabilities = _figure_value(bs_figures["CURRENT_LIABILITIES"])
+    ca_fig = _first_figure(bs, "CURRENT_ASSETS", "TOTAL_CURRENT_ASSETS")
+    cl_fig = _first_figure(bs, "CURRENT_LIABILITIES", "TOTAL_CURRENT_LIABILITIES")
+    eq_fig = _first_figure(bs, "EQUITY_TOTAL", "TOTAL_EQUITY")
+    prior_eq_fig = (
+        _first_figure(prior_bs, "EQUITY_TOTAL", "TOTAL_EQUITY") if prior_bs is not None else None
+    )
+    current_assets = _figure_value(ca_fig)
+    current_liabilities = _figure_value(cl_fig)
     cash = _figure_value(bs_figures["CASH_AND_CASH_EQUIVALENTS"])
     inventory = _figure_value(bs_figures["INVENTORIES"])
-    debt_figures = tuple(bs_figures[code] for code in _DEBT_CODES)
-    borrowings = _sum_present_money(tuple(_figure_value(fig) for fig in debt_figures))
+    if inventory is None:
+        inventory = _sum_statement_codes(bs, V2_INVENTORY_CODES)
+    debt_codes_all = set(_DEBT_CODES) | V2_ALL_DEBT_CODES
+    debt_figures = tuple(
+        ln.figure for ln in bs.lines if ln.code in debt_codes_all
+    )
+    borrowings = _sum_statement_codes(bs, debt_codes_all)
     closing_assets = _figure_value(bs_figures["TOTAL_ASSETS"])
-    closing_equity = _figure_value(bs_figures["EQUITY_TOTAL"])
+    closing_equity = _figure_value(eq_fig)
     total_assets, total_assets_ref = _average_balance(
         bs_figures["TOTAL_ASSETS"],
         prior_figures["TOTAL_ASSETS"],
@@ -372,20 +436,28 @@ def compute_ratios(
         period=period,
     )
     equity, equity_ref = _average_balance(
-        bs_figures["EQUITY_TOTAL"],
-        prior_figures["EQUITY_TOTAL"],
+        eq_fig,
+        prior_eq_fig,
         code="total equity",
         period=period,
     )
+    inv_fig = bs_figures["INVENTORIES"] or _first_figure(bs, *sorted(V2_INVENTORY_CODES))
+    prior_inv_fig = prior_figures["INVENTORIES"] or (
+        _first_figure(prior_bs, *sorted(V2_INVENTORY_CODES)) if prior_bs is not None else None
+    )
     average_inventory, inventory_ref = _average_balance(
-        bs_figures["INVENTORIES"],
-        prior_figures["INVENTORIES"],
+        inv_fig,
+        prior_inv_fig,
         code="inventory",
         period=period,
     )
+    ar_fig = bs_figures["TRADE_RECEIVABLES"] or _first_figure(bs, *sorted(V2_RECEIVABLE_CODES))
+    prior_ar_fig = prior_figures["TRADE_RECEIVABLES"] or (
+        _first_figure(prior_bs, *sorted(V2_RECEIVABLE_CODES)) if prior_bs is not None else None
+    )
     average_receivables, receivables_ref = _average_balance(
-        bs_figures["TRADE_RECEIVABLES"],
-        prior_figures["TRADE_RECEIVABLES"],
+        ar_fig,
+        prior_ar_fig,
         code="trade receivables",
         period=period,
     )

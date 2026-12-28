@@ -27,6 +27,7 @@ from balanciv.api.serialization import to_json_value
 from balanciv.catalog_v2 import (
     CATALOG_BY_CODE,
     CATALOG_VERSION,
+    DERIVED_CODES_V2,
     build_catalog_response,
     evaluate_c1_to_c12,
     format_report_preview,
@@ -48,7 +49,7 @@ from balanciv.engine.ingest import (
 )
 from balanciv.engine.mapping import (
     ACCOUNT_ALIASES,
-    CANONICAL_LINE_ITEMS,
+    ALL_SELECTABLE_CANONICAL_CODES,
     AccountingFrameworkMaps,
     MappingAllocation,
     format_allocation_pct,
@@ -153,8 +154,6 @@ class MappingAllocationInput(BaseModel):
     @model_validator(mode="after")
     def validate_entry(self) -> MappingAllocationInput:
         code = (self.canonical_key or self.canonical_code or "").strip()
-        if not code:
-            raise ValueError("Each allocation requires canonical_key or canonical_code.")
         try:
             dec = self.percentage if isinstance(self.percentage, Decimal) else Decimal(
                 str(self.percentage).strip()
@@ -766,12 +765,55 @@ def _result_json(result: PipelineResult, *, framework: AccountingFramework) -> s
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+def _overlay_v2_allocations(
+    database: Database | None,
+    record: RunRecord,
+    base_allocations: dict[str, tuple[MappingAllocation, ...]],
+) -> dict[str, tuple[MappingAllocation, ...]]:
+    """Overlay persisted SQLite ``ledger_mapping_v2`` rows matching accounts in ``record``."""
+    if database is None:
+        return base_allocations
+    try:
+        snapshot = json.loads(record["result_json"])
+        tb_rows = snapshot.get("trial_balance") or []
+    except (ValueError, TypeError):
+        return base_allocations
+    names_in_run: dict[str, str] = {}
+    for row in tb_rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("account_name") or "").strip()
+        code = str(row.get("account_code") or "").strip()
+        if name:
+            names_in_run[name] = name
+            if code:
+                names_in_run[code] = name
+    if not names_in_run:
+        return base_allocations
+    merged = dict(base_allocations)
+    with database._connection() as con:
+        rows = con.execute(
+            "SELECT ledger_id, code FROM ledger_mapping_v2 ORDER BY updated_at ASC"
+        ).fetchall()
+    for ledger_id, v2_code in rows:
+        acct_name = names_in_run.get(str(ledger_id).strip())
+        if acct_name is None or acct_name in merged:
+            continue
+        code_str = str(v2_code).strip()
+        if code_str and code_str not in DERIVED_CODES_V2:
+            merged[acct_name] = (
+                MappingAllocation(canonical_code=code_str, percentage=Decimal("100")),
+            )
+    return merged
+
+
 def _process_run_record(
     record: RunRecord,
     *,
     framework: AccountingFramework,
     allocations: dict[str, tuple[MappingAllocation, ...]],
     ocr_client: LocalOcrClient | None = None,
+    database: Database | None = None,
 ) -> PipelineResult:
     source_files = (
         _unpack_merged_archive(record["raw_input_bytes"])
@@ -786,12 +828,13 @@ def _process_run_record(
             existing_ocr_job_id = str(ocr_meta["ocr_job_id"])
     except (ValueError, TypeError):
         existing_ocr_job_id = None
+    effective_allocations = _overlay_v2_allocations(database, record, allocations)
     return _process_run(
         record["raw_input_bytes"],
         source_filename=record["source_filename"],
         framework=framework,
         overrides={},
-        allocations=allocations,
+        allocations=effective_allocations,
         source_files=source_files,
         ocr_client=ocr_client,
         existing_ocr_job_id=existing_ocr_job_id,
@@ -866,6 +909,19 @@ def _mapping_payload(payload: MappingUpdate) -> dict[str, str]:
 def _allocation_payload(
     payload: MappingUpdate,
 ) -> dict[str, tuple[MappingAllocation, ...]]:
+    def _clean_code(raw: object) -> str:
+        code = "" if raw is None else str(raw).strip()
+        if not code:
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail=error_payload(
+                    "ERR-012",
+                    message="C1 Completeness: canonical code cannot be blank or null.",
+                    extra={"control_id": "C1"},
+                ),
+            )
+        return code
+
     if isinstance(payload.allocations, dict):
         result: dict[str, tuple[MappingAllocation, ...]] = {}
         for source_name, items in payload.allocations.items():
@@ -876,7 +932,7 @@ def _allocation_payload(
                 )
             result[name] = tuple(
                 MappingAllocation(
-                    canonical_code=str(item.canonical_key),
+                    canonical_code=_clean_code(item.canonical_key),
                     percentage=(
                         item.percentage
                         if isinstance(item.percentage, Decimal)
@@ -895,7 +951,7 @@ def _allocation_payload(
         return {
             name: tuple(
                 MappingAllocation(
-                    canonical_code=str(item.canonical_key),
+                    canonical_code=_clean_code(item.canonical_key),
                     percentage=(
                         item.percentage
                         if isinstance(item.percentage, Decimal)
@@ -907,7 +963,7 @@ def _allocation_payload(
         }
     legacy = _mapping_payload(payload)
     return {
-        name: (MappingAllocation(canonical_code=code, percentage=Decimal("100")),)
+        name: (MappingAllocation(canonical_code=_clean_code(code), percentage=Decimal("100")),)
         for name, code in legacy.items()
     }
 
@@ -922,11 +978,38 @@ def _validate_allocations(
             )
         seen_codes: set[str] = set()
         for item in items:
-            code = item.canonical_code
-            if code not in CANONICAL_LINE_ITEMS or code not in _SUPPORTED_OVERRIDE_CODES:
+            code = item.canonical_code.strip()
+            if not code:
                 raise HTTPException(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
-                    detail=f"Unsupported canonical account code: {code!r}.",
+                    detail=error_payload(
+                        "ERR-012",
+                        message="C1 Completeness: canonical code cannot be blank or null.",
+                        extra={"control_id": "C1"},
+                    ),
+                )
+            if code in DERIVED_CODES_V2:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail=error_payload(
+                        "ERR-012",
+                        message=(
+                            f"C2 No derived mapping: {code!r} is a read-only derived "
+                            "total and cannot be mapped."
+                        ),
+                        extra={"control_id": "C2", "code": code},
+                    ),
+                )
+            if code not in ALL_SELECTABLE_CANONICAL_CODES:
+                raise HTTPException(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    detail=error_payload(
+                        "ERR-012",
+                        message=(
+                            f"C1 Completeness: unsupported canonical account code: {code!r}."
+                        ),
+                        extra={"control_id": "C1", "code": code},
+                    ),
                 )
             if code in seen_codes:
                 raise HTTPException(
@@ -1841,6 +1924,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 framework=framework,
                 allocations=allocations,
                 ocr_client=request.app.state.ocr_client,
+                database=database,
             )
         except (
             ValueError,
@@ -1861,6 +1945,23 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             framework=framework.value,
             result_json=snapshot,
         )
+        # Keep SQLite ledger_mapping_v2 synced for single-target 100% Catalog v2.0 mappings.
+        for source_name, items in requested.items():
+            if (
+                len(items) == 1
+                and items[0].percentage == Decimal("100")
+                and items[0].canonical_code in CATALOG_BY_CODE
+            ):
+                database.confirm_mapping_v2(
+                    ledger_id=source_name,
+                    period_id="default",
+                    entity_id=str(record["project_id"]),
+                    code=items[0].canonical_code,
+                    confidence=Decimal("1.00"),
+                    actor="user",
+                    reason="Synced from PATCH /api/runs/{run_id}/mappings",
+                    allow_remap=True,
+                )
         updated = database.get_run(run_id)
         if updated is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
@@ -1881,6 +1982,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 framework=payload.framework,
                 allocations=allocations,
                 ocr_client=request.app.state.ocr_client,
+                database=database,
             )
         except (
             ValueError,
@@ -2000,6 +2102,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 framework=framework,
                 allocations=allocations,
                 ocr_client=request.app.state.ocr_client,
+                database=database,
             )
             _ensure_run_exportable(record, result, database=database)
             with tempfile.TemporaryDirectory(prefix="balanciv-export-") as temporary_directory:
@@ -2052,6 +2155,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             framework=framework,
             allocations=allocations,
             ocr_client=ocr_client,
+            database=database,
         )
         _ensure_run_exportable(record, result, database=database)
         try:

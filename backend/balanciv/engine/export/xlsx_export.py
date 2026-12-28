@@ -661,12 +661,15 @@ def _write_summary(
         col = get_column_letter(periods.index(period) + 3)
         pnl = _quoted_sheet("P&L")
         bs = _quoted_sheet("Balance Sheet")
-        for column, sheet_name, row_map, line_code in (
-            (2, pnl, pnl_rows, "REVENUE"),
-            (3, pnl, pnl_rows, "NET_PROFIT"),
-            (4, bs, bs_rows, "TOTAL_ASSETS"),
+        for column, sheet_name, row_map, line_codes in (
+            (2, pnl, pnl_rows, ("REVENUE", "REVENUE_FROM_OPERATIONS")),
+            (3, pnl, pnl_rows, ("NET_PROFIT", "PROFIT_FOR_PERIOD")),
+            (4, bs, bs_rows, ("TOTAL_ASSETS",)),
         ):
-            target_row = row_map.get(line_code)
+            target_row = next(
+                (row_map[code] for code in line_codes if code in row_map),
+                None,
+            )
             if target_row is None:
                 sheet.cell(row_number, column, None)
             else:

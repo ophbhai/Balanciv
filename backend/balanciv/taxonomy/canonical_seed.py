@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Final
 
+from balanciv.catalog_v2.rollup import V2_BY_CODE
 from balanciv.engine.mapping import (
     CANONICAL_LINE_ITEMS,
     IND_AS_SCH_III_LABELS,
@@ -774,8 +775,46 @@ def build_canonical_node_seeds(
     for code in all_codes:
         meta = _EXPLICIT_PATHS.get(code)
         if meta is None:
-            raise ValueError(
-                f"Canonical code {code!r} is missing an explicit taxonomy_path entry."
+            v2_entry = V2_BY_CODE.get(code)
+            if v2_entry is None:
+                raise ValueError(
+                    f"Canonical code {code!r} is missing an explicit taxonomy_path entry."
+                )
+            stmt_name = {
+                "PL": "PROFIT_AND_LOSS",
+                "BS": "BALANCE_SHEET",
+                "CF": "CASH_FLOW",
+            }[v2_entry.statement]
+            stmt_slug = {"PL": "pnl", "BS": "bs", "CF": "cf"}[v2_entry.statement]
+            path = (
+                f"{stmt_slug}.v2.{v2_entry.family.lower()}."
+                f"{v2_entry.parent.lower()}.{v2_entry.code.lower()}"
+            )
+            node_type = "SUBTOTAL" if v2_entry.derived else "LEAF"
+            cf_low = v2_entry.cashflow_bucket.casefold()
+            if "investing" in cf_low:
+                cf_cat = "INVESTING"
+                indas118_cat = "INVESTING"
+            elif "financing" in cf_low:
+                cf_cat = "FINANCING"
+                indas118_cat = "FINANCING"
+            elif "non-cash" in cf_low:
+                cf_cat = "OPERATING_NONCASH"
+                indas118_cat = "OPERATING"
+            elif "operating" in cf_low:
+                cf_cat = "OPERATING"
+                indas118_cat = "OPERATING"
+            else:
+                cf_cat = "NONE"
+                indas118_cat = "NONE"
+            meta = (
+                path,
+                stmt_name,
+                v2_entry.section.replace("_", " ").title(),
+                node_type,
+                indas118_cat,
+                cf_cat,
+                tuple(v2_entry.tally_groups),
             )
         path, statement, section, node_type, indas118_cat, cf_cat, tally_groups = meta
         label = IND_AS_SCH_III_LABELS.get(code) or layout_labels.get(code) or code

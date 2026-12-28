@@ -7,6 +7,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from balanciv.catalog_v2.rollup import (
+    DERIVED_CODES_V2,
+    SELECTABLE_CODES_V2,
+    v2_label,
+    v2_normal_balance,
+    v2_statement_of,
+)
 from balanciv.engine.model import (
     EXCEPTION_CODES,
     AccountingFramework,
@@ -83,6 +90,10 @@ CANONICAL_LINE_ITEMS: tuple[str, ...] = (
     "CF_OTHER_INVESTING",
     "CF_SHARE_CAPITAL_CHANGE",
     "CF_OTHER_FINANCING",
+)
+
+ALL_SELECTABLE_CANONICAL_CODES: frozenset[str] = frozenset(
+    (set(CANONICAL_LINE_ITEMS) - DERIVED_CODES_V2) | SELECTABLE_CODES_V2
 )
 
 
@@ -502,7 +513,10 @@ class AccountingFrameworkMaps:
 
     @classmethod
     def get_label(cls, framework: AccountingFramework, code: str) -> str:
-        return cls.LABEL_MAPS[framework].get(code, code)
+        legacy = cls.LABEL_MAPS[framework].get(code)
+        if legacy is not None:
+            return legacy
+        return v2_label(code) or code
 
     @classmethod
     def section_for_code(
@@ -518,6 +532,7 @@ class AccountingFrameworkMaps:
             "CASH_USED_INVESTING",
             "CASH_FROM_FINANCING",
             "NET_CHANGE_IN_CASH",
+            "FREE_CASH_FLOW",
             "CF_GAIN_LOSS_ON_ASSET_SALE",
             "CF_OTHER_OPERATING_ADJUSTMENTS",
             "CF_CHANGE_OTHER_OPERATING",
@@ -527,6 +542,13 @@ class AccountingFrameworkMaps:
             "CF_SHARE_CAPITAL_CHANGE",
             "CF_OTHER_FINANCING",
         }:
+            return cls.SECTION_MAPS[framework]["cash_flow"]
+        stmt = v2_statement_of(code)
+        if stmt == "PL":
+            return cls.SECTION_MAPS[framework]["income_statement"]
+        if stmt == "BS":
+            return cls.SECTION_MAPS[framework]["balance_sheet"]
+        if stmt == "CF":
             return cls.SECTION_MAPS[framework]["cash_flow"]
         return "Other"
 
@@ -1039,6 +1061,11 @@ def _normal_balance_for_code(code: str) -> NormalBalance:
     for rule in _RULES_BY_NAME.values():
         if rule.canonical == code:
             return rule.normal_balance
+    v2_nb = v2_normal_balance(code)
+    if v2_nb == "credit":
+        return NormalBalance.CREDIT
+    if v2_nb == "debit":
+        return NormalBalance.DEBIT
     return NormalBalance.DEBIT
 
 
@@ -1332,6 +1359,7 @@ def map_ledger_rows(
 
 __all__ = [
     "ACCOUNT_ALIASES",
+    "ALL_SELECTABLE_CANONICAL_CODES",
     "CANONICAL_LINE_ITEMS",
     "AccountingFrameworkMaps",
     "IND_AS_SCH_III_LABELS",

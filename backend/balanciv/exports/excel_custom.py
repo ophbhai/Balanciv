@@ -23,6 +23,10 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.properties import Outline, PageSetupProperties
 from openpyxl.worksheet.worksheet import Worksheet
 
+from balanciv.catalog_v2.rollup import (
+    V2_ALL_DEBT_CODES,
+    v2_report_order,
+)
 from balanciv.engine.mapping import AccountingFrameworkMaps, map_account_to_line
 from balanciv.engine.model import (
     ComputationTrace,
@@ -126,11 +130,16 @@ _PNL_EXPENSE_CODES = frozenset(
         "TAX_EXPENSE",
     }
 )
-_DEBT_CODES: tuple[str, ...] = (
-    "BORROWINGS",
-    "CURRENT_BORROWINGS",
-    "NON_CURRENT_LEASE_LIABILITIES",
-    "CURRENT_LEASE_LIABILITIES",
+_DEBT_CODES: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            "BORROWINGS",
+            "CURRENT_BORROWINGS",
+            "NON_CURRENT_LEASE_LIABILITIES",
+            "CURRENT_LEASE_LIABILITIES",
+            *sorted(V2_ALL_DEBT_CODES),
+        )
+    )
 )
 _CF_ORDER: tuple[str, ...] = (
     "CF_NET_PROFIT",
@@ -502,9 +511,21 @@ def _filter_statement_lines(
             and "EBITDA" not in present_codes
         ):
             filtered.append(_make_ebitda_line())
-        filtered.sort(key=lambda item: _PNL_ORDER_INDEX.get(item.code, 999))
+        filtered.sort(
+            key=lambda item: (
+                0 if item.code in _PNL_ORDER_INDEX else 1,
+                _PNL_ORDER_INDEX.get(item.code, v2_report_order(item.code) or 9999),
+                item.code,
+            )
+        )
     elif key == "cash_flow":
-        filtered.sort(key=lambda item: _CF_ORDER_INDEX.get(item.code, 999))
+        filtered.sort(
+            key=lambda item: (
+                0 if item.code in _CF_ORDER_INDEX else 1,
+                _CF_ORDER_INDEX.get(item.code, v2_report_order(item.code) or 9999),
+                item.code,
+            )
+        )
 
     return filtered, custom_filtered
 

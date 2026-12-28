@@ -5,6 +5,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
+from balanciv.catalog_v2.rollup import (
+    V2_CAPEX_CODES,
+    v2_label,
+    v2_statement_of,
+)
 from balanciv.engine.ingest.common import period_sort_key
 from balanciv.engine.mapping import MappingAllocation, map_ledger_rows
 from balanciv.engine.model import (
@@ -384,22 +389,105 @@ def build_cash_flow(
         line("CASH_FROM_FINANCING", "Cash Flow from Financing Activities", cff, subtotal=True)
     )
 
-    # --- Cash Reconciliation ---
+    # --- Cash Reconciliation + Direct v2.0 CF Lines + Derived v2.0 Totals ---
     net_change = add_figures(
         ((cfo, 1), (cfi, 1), (cff, 1)),
         label="Net change in cash = CFO + CFI + CFF",
         input_refs=("CASH_FROM_OPERATIONS", "CASH_USED_INVESTING", "CASH_FROM_FINANCING"),
     )
     opening_cash = _balance(mapped_prior, "CASH_AND_CASH_EQUIVALENTS", prior_label)
+
+    existing_cf_codes = {
+        "CF_NET_PROFIT",
+        "CF_DEPRECIATION_ADD_BACK",
+        "CF_INTEREST_ADD_BACK",
+        "CF_CHANGE_RECEIVABLES",
+        "CF_CHANGE_INVENTORIES",
+        "CF_CHANGE_PAYABLES",
+        "CASH_FROM_OPERATIONS",
+        "CF_CAPEX_PPE",
+        "CF_CAPEX_INTANGIBLES",
+        "CASH_USED_INVESTING",
+        "CASH_FROM_INVESTING",
+        "CF_BORROWINGS_CHANGE",
+        "CF_SHARE_CAPITAL_CHANGE",
+        "CF_DIVIDENDS_PAID",
+        "CF_INTEREST_PAID",
+        "CASH_FROM_FINANCING",
+        "NET_CHANGE_IN_CASH",
+        "FREE_CASH_FLOW",
+        "OPENING_CASH",
+        "CLOSING_CASH",
+    }
+    direct_v2_cf_lines: list[StatementLine] = []
+    capex_terms: list[tuple[Figure, int]] = []
+    capex_refs: list[str] = []
+    for item in mapped_current:
+        if v2_statement_of(item.code) == "CF" and item.code not in existing_cf_codes:
+            existing_cf_codes.add(item.code)
+            fig = sum_code(
+                mapped_current,
+                code=item.code,
+                label=f"Reported {item.code.replace('_', ' ').title()}",
+            )
+            direct_v2_cf_lines.append(
+                line(
+                    item.code,
+                    v2_label(item.code) or item.label,
+                    fig,
+                    input_codes=(item.code,),
+                )
+            )
+            if item.code in V2_CAPEX_CODES and fig.value is not None:
+                capex_terms.append((fig, 1))
+                capex_refs.append(item.code)
+
+    if not capex_terms:
+        for inv_line in investing_lines:
+            if inv_line.code in {"CF_CAPEX_PPE", "CF_CAPEX_INTANGIBLES"} and (
+                inv_line.figure.value is not None
+            ):
+                capex_terms.append((inv_line.figure, 1))
+                capex_refs.append(inv_line.code)
+
+    if cfo.value is not None and capex_terms:
+        # CapEx lines are cash outflows (negative); FCF = CFO + capex_outflows.
+        free_cash_flow = add_figures(
+            ((cfo, 1), *capex_terms),
+            label="Free cash flow = operating cash flow + capital expenditure outflows",
+            input_refs=("CASH_FROM_OPERATIONS", *capex_refs),
+        )
+        fcf_refs: tuple[str, ...] = ("CASH_FROM_OPERATIONS", *capex_refs)
+    else:
+        free_cash_flow = missing_figure(
+            "Free cash flow requires operating cash flow and capital expenditure inputs."
+        )
+        fcf_refs = ("CASH_FROM_OPERATIONS", "CF_CAPEX_PPE")
+
     statement_lines = (
         *operating_lines,
         *investing_lines,
+        line(
+            "CASH_FROM_INVESTING",
+            "Cash Flow from Investing Activities",
+            cfi,
+            subtotal=True,
+            input_codes=tuple(cfi_refs),
+        ),
         *financing_lines,
+        *direct_v2_cf_lines,
         line(
             "NET_CHANGE_IN_CASH",
             "Net Change in Cash and Cash Equivalents",
             net_change,
             subtotal=True,
+        ),
+        line(
+            "FREE_CASH_FLOW",
+            "Free Cash Flow",
+            free_cash_flow,
+            subtotal=True,
+            input_codes=fcf_refs,
         ),
         line("OPENING_CASH", "Opening Cash and Cash Equivalents", opening_cash),
         line("CLOSING_CASH", "Closing Cash and Cash Equivalents", closing_cash),
