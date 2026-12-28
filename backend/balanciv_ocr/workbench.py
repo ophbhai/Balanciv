@@ -127,10 +127,20 @@ def evaluate_constraints_live(
 
         computed_minor = 0
         for item in lhs_terms:
-            computed_minor += int(item.get("coeff", 1)) * values_minor.get(str(item["cell_id"]), 0)
+            if "cell_id" in item:
+                computed_minor += int(item.get("coeff", 1)) * values_minor.get(
+                    str(item["cell_id"]), 0
+                )
+            elif "const_minor" in item:
+                computed_minor += int(item["const_minor"])
         printed_minor = 0
         for item in rhs_terms:
-            printed_minor += int(item.get("coeff", 1)) * values_minor.get(str(item["cell_id"]), 0)
+            if "cell_id" in item:
+                printed_minor += int(item.get("coeff", 1)) * values_minor.get(
+                    str(item["cell_id"]), 0
+                )
+            elif "const_minor" in item:
+                printed_minor += int(item["const_minor"])
         delta_minor = computed_minor - printed_minor
         satisfied = abs(delta_minor) <= tolerance
         results.append(

@@ -9,9 +9,15 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import TypedDict, cast
 
+from balanciv.catalog_v2.schema import (
+    CATALOG_V2_SCHEMA_SQL,
+    persist_mapping_confirmation,
+    seed_catalog_v2,
+)
 from balanciv.db.audit import AUDIT_SCHEMA_SQL, verify_chain
 from balanciv.db.state_machine import build_state_machine_schema_sql
 
@@ -575,6 +581,16 @@ class Database:
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
                     (6, "p9_workspace_assurance", _now()),
                 )
+            connection.executescript(CATALOG_V2_SCHEMA_SQL)
+            seed_catalog_v2(connection)
+            existing_v7 = connection.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = 7"
+            ).fetchone()
+            if existing_v7 is None:
+                connection.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                    (7, "catalog_v2", _now()),
+                )
             bad_seq = verify_chain(connection)
             if bad_seq is not None:
                 raise RuntimeError(
@@ -820,4 +836,30 @@ class Database:
             )
             if cursor.rowcount == 0:
                 raise DatabaseNotFoundError(f"Run {run_id!r} was not found.")
+
+    def confirm_mapping_v2(
+        self,
+        *,
+        ledger_id: str,
+        period_id: str,
+        entity_id: str,
+        code: str,
+        confidence: Decimal,
+        actor: str,
+        reason: str,
+        allow_remap: bool = True,
+    ) -> tuple[str | None, bool]:
+        """Persist one validated Catalog v2.0 mapping row inside ``ledger_mapping_v2``."""
+        with self._connection() as connection:
+            return persist_mapping_confirmation(
+                connection,
+                ledger_id=ledger_id,
+                period_id=period_id,
+                entity_id=entity_id,
+                code=code,
+                confidence=confidence,
+                actor=actor,
+                reason=reason,
+                allow_remap=allow_remap,
+            )
 

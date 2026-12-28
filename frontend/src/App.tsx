@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  API_BASE_URL,
   ApiError,
   FRAMEWORKS,
   createProject,
-  getCanonicalCodes,
   getProject,
   getRun,
   listProjects,
@@ -19,6 +19,8 @@ import {
 import type { ExportTarget, Framework, MappingAllocationInput, Project, RunSnapshot } from "./api";
 import { ExportStudioModal } from "./ExportStudioModal";
 import type { ExportCompletionSummary } from "./ExportStudioModal";
+import { OcrErrorBoundary } from "./components/OcrPanelExtras";
+import { OcrReviewWorkbench } from "./components/OcrReviewWorkbench";
 import { GlassSegmentedControl } from "./GlassSegmentedControl";
 import { GlassSelect } from "./GlassSelect";
 import { LIQUID_SPRING, MICRO_TRANSITION, TAP_SCALE } from "./motion";
@@ -323,7 +325,6 @@ export default function App() {
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [activeRun, setActiveRun] = useState<RunSnapshot | null>(null);
   const [savedRuns, setSavedRuns] = useState<Record<string, SavedRunRef[]>>(() => readSavedRuns());
-  const [canonicalCodes, setCanonicalCodes] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("Statements");
   const [mappingUnmappedOnly, setMappingUnmappedOnly] = useState(false);
   const [showFailedChecksOnly, setShowFailedChecksOnly] = useState(false);
@@ -345,6 +346,13 @@ export default function App() {
   const [isDeletingProject, setIsDeletingProject] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadCompletion, setUploadCompletion] = useState<UploadCompletion | null>(null);
+  const [showOcrWorkbench, setShowOcrWorkbench] = useState(false);
+
+  const ocrBlocked = Boolean(
+    activeRun?.run.ocr_export_blocked ||
+      (activeRun?.run.ocr_open_flag_count ?? 0) > 0 ||
+      (activeRun?.run.ocr_v0_count ?? 0) > 0,
+  );
 
   useEffect(() => {
     if (!uploadCompletion) return undefined;
@@ -365,12 +373,6 @@ export default function App() {
         const projectResponse = await listProjects();
         if (!alive) return;
         setProjects(projectResponse.projects);
-        try {
-          const taxonomyResponse = await getCanonicalCodes();
-          if (alive) setCanonicalCodes(taxonomyResponse.canonical_codes);
-        } catch (taxonomyError) {
-          if (alive) setError(errorMessage(taxonomyError));
-        }
         const firstProject = projectResponse.projects[0];
         if (firstProject) {
           const project = await getProject(firstProject.id);
@@ -629,6 +631,7 @@ export default function App() {
 
   useEffect(() => {
     setMappingUnmappedOnly(false);
+    setShowOcrWorkbench(false);
   }, [activeRun?.run.id, selectedProject?.id]);
 
   return (
@@ -726,11 +729,52 @@ export default function App() {
                 )}
                 <div className="framework-switcher"><span className="switcher-label">Framework</span><FrameworkSelect disabled={isRecomputing} onChange={(framework) => { void handleFrameworkChange(framework); }} value={activeRun.framework} /></div>
                 <div className="export-trigger-group">
-                  <motion.button className="glass-button export-button" disabled={runSummary?.status === "INGESTION_FAILED"} onClick={() => setExportStudioTarget("excel")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">↓</span> Export Excel</motion.button>
-                  <motion.button className="glass-button export-button" disabled={runSummary?.status === "INGESTION_FAILED"} onClick={() => setExportStudioTarget("powerbi")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">◈</span> Power BI Pack</motion.button>
+                  <motion.button className="glass-button export-button" disabled={runSummary?.status === "INGESTION_FAILED" || ocrBlocked} onClick={() => setExportStudioTarget("excel")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">↓</span> Export Excel</motion.button>
+                  <motion.button className="glass-button export-button" disabled={runSummary?.status === "INGESTION_FAILED" || ocrBlocked} onClick={() => setExportStudioTarget("powerbi")} type="button" whileTap={TAP_SCALE}><span aria-hidden="true">◈</span> Power BI Pack</motion.button>
                 </div>
               </div>
             </section>
+            {activeRun.run.ocr_job_id && ocrBlocked && (
+              <div className="ingestion-failed-banner ocr-gate-banner" role="alert">
+                <span className="status-pill ingestion-failed">UNRESOLVED_AT_APPROVAL</span>
+                <div className="ocr-gate-copy">
+                  <strong>Exports locked — OCR verification required</strong>
+                  <p>
+                    {activeRun.run.ocr_open_flag_count ?? 0} open OCR flag
+                    {(activeRun.run.ocr_open_flag_count ?? 0) === 1 ? "" : "s"} ·{" "}
+                    {activeRun.run.ocr_v0_count ?? 0} unverified V0 cell
+                    {(activeRun.run.ocr_v0_count ?? 0) === 1 ? "" : "s"} ·{" "}
+                    {activeRun.run.ocr_v3_count ?? 0} arithmetically verified V3 cell
+                    {(activeRun.run.ocr_v3_count ?? 0) === 1 ? "" : "s"}. Resolve flagged cells
+                    before exporting.
+                  </p>
+                </div>
+                <motion.button
+                  className="glass-button primary-button ocr-open-workbench-btn"
+                  onClick={() => setShowOcrWorkbench((prev) => !prev)}
+                  type="button"
+                  whileTap={TAP_SCALE}
+                >
+                  {showOcrWorkbench ? "Back to workspace" : "Open OCR Workbench"}
+                </motion.button>
+              </div>
+            )}
+            {showOcrWorkbench && activeRun.run.ocr_job_id && (
+              <OcrErrorBoundary panelName="OCR Review Workbench">
+                <OcrReviewWorkbench
+                  apiBaseUrl={API_BASE_URL}
+                  currentUser="reviewer"
+                  jobId={activeRun.run.ocr_job_id}
+                  onClose={() => {
+                    setShowOcrWorkbench(false);
+                    void getRun(activeRun.run.id)
+                      .then((refreshed) => setActiveRun(refreshed))
+                      .catch(() => {});
+                  }}
+                  pageNo={1}
+                />
+              </OcrErrorBoundary>
+            )}
             {runSummary?.status === "INGESTION_FAILED" && (
               <div className="ingestion-failed-banner" role="alert">
                 <span className="status-pill ingestion-failed">BLOCKED</span>
@@ -791,7 +835,6 @@ export default function App() {
               )}
               {activeTab === "Ledger Mapping" && (
                 <MappingView
-                  canonicalCodes={canonicalCodes}
                   mappings={activeRun.mappings}
                   onSave={(overrides) => {
                     void handleMappingSave(overrides);

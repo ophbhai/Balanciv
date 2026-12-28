@@ -468,6 +468,61 @@ body { background: radial-gradient(ellipse at 70% -12%, rgba(255, 255, 255, 0.03
 .project-menu-trigger svg { width: 15px; height: 15px; fill: currentColor; }
 .project-nav-shell:hover .project-menu-trigger, .project-nav-shell.selected .project-menu-trigger, .project-nav-shell.menu-open .project-menu-trigger, .project-nav-shell:focus-within .project-menu-trigger { opacity: 1; }
 .project-menu-trigger:hover, .project-menu-trigger.open { color: #FAFAFA; background: rgba(255, 255, 255, 0.08); }
+
+/* Canonical Mapping Catalog v2.0 hierarchical selector (pure pitch-black Obsidian glass). */
+.catalog-v2-toolbar-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.catalog-v2-badge { padding: 5px 10px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; color: #A1A1AA; background: rgba(255, 255, 255, 0.04); font-size: 9px; letter-spacing: 0.02em; }
+.catalog-v2-derived-panel { overflow: hidden; margin: 0 14px 12px; padding: 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; background: linear-gradient(165deg, rgba(16, 16, 16, 0.94), rgba(6, 6, 6, 0.97)); }
+.catalog-v2-derived-header { margin-bottom: 10px; color: #FAFAFA; font-size: 10px; font-weight: 600; }
+.catalog-v2-derived-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.catalog-v2-derived-card { padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 10px; background: rgba(255, 255, 255, 0.03); }
+.catalog-v2-derived-top { display: flex; justify-content: space-between; gap: 6px; font-size: 9px; color: #FAFAFA; }
+.catalog-v2-derived-top span { padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); color: #A1A1AA; font-size: 8px; }
+.catalog-v2-derived-card small { display: block; margin-top: 2px; color: #797979; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 8px; }
+.catalog-v2-derived-card p { margin: 4px 0 0; color: #A1A1AA; font-size: 8px; line-height: 1.35; }
+.catalog-v2-cell { display: flex; align-items: flex-start; gap: 6px; min-width: 240px; }
+.catalog-v2-wrap { flex: 1; min-width: 0; }
+.catalog-v2-trigger { width: 100%; min-width: 200px; }
+.catalog-v2-code-chip { display: block; font-size: 9px; font-weight: 560; color: #FAFAFA; overflow: hidden; text-overflow: ellipsis; }
+.catalog-v2-sub-code { display: block; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 7.5px; color: #797979; }
+.catalog-v2-placeholder { color: #797979; font-size: 9px; }
+.catalog-v2-inline-preview { margin-top: 3px; color: #A1A1AA; font-size: 8px; line-height: 1.3; }
+.catalog-v2-split-toggle { flex: 0 0 auto; min-height: 28px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; color: #A1A1AA; background: transparent; cursor: pointer; font-size: 8px; transition: background var(--dur-fast) var(--ease-liquid), color var(--dur-fast) var(--ease-liquid); }
+.catalog-v2-split-toggle:hover { color: #FAFAFA; background: rgba(255, 255, 255, 0.08); }
+.catalog-v2-saved-note { margin-top: 4px; color: #D4D4D8; font-size: 8px; }
+.catalog-v2-warning-inline { color: #F5B4B4; }
+.catalog-v2-popover { display: flex; flex-direction: column; gap: 8px; max-height: min(490px, calc(100vh - 24px)); padding: 10px; }
+.catalog-v2-search-row { display: flex; align-items: center; gap: 6px; }
+.catalog-v2-search-row .glass-select-search { margin-bottom: 0; }
+.catalog-v2-mode-btn { flex: 0 0 auto; min-height: 34px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; color: #A1A1AA; background: rgba(255, 255, 255, 0.04); cursor: pointer; font-size: 9px; }
+.catalog-v2-mode-btn.active { color: #FAFAFA; border-color: rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.12); }
+.catalog-v2-family-bar { display: flex; flex-wrap: wrap; gap: 5px; }
+.catalog-v2-fam-pill { padding: 4px 8px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 999px; color: #A1A1AA; background: transparent; cursor: pointer; font-size: 8.5px; transition: background var(--dur-fast) var(--ease-liquid), color var(--dur-fast) var(--ease-liquid); }
+.catalog-v2-fam-pill.active, .catalog-v2-fam-pill:hover { color: #FAFAFA; border-color: rgba(255, 255, 255, 0.24); background: rgba(255, 255, 255, 0.1); }
+.catalog-v2-tree { flex: 1; min-height: 120px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.catalog-v2-disabled-placeholder { padding: 6px 10px; border: 1px dashed rgba(255, 255, 255, 0.12); border-radius: 9px; color: #6B6B70; font-size: 8.5px; cursor: not-allowed; }
+.catalog-v2-group { display: flex; flex-direction: column; gap: 4px; }
+.catalog-v2-group-header { padding: 2px 6px; color: #797979; font-size: 8px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.catalog-v2-group-items { display: flex; flex-direction: column; gap: 5px; }
+.catalog-v2-option { padding: 8px 10px; min-height: 36px; }
+.catalog-v2-option-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.catalog-v2-option-label { color: inherit; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-v2-option-meta { color: #797979; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 7.5px; }
+.catalog-v2-preview-box { padding: 9px 11px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 11px; background: rgba(255, 255, 255, 0.045); }
+.catalog-v2-preview-eyebrow { display: block; color: #797979; font-size: 7.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+.catalog-v2-preview-path { margin-top: 3px; color: #FAFAFA; font-size: 9.5px; font-weight: 560; }
+.catalog-v2-preview-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; color: #A1A1AA; font-size: 8px; }
+.catalog-v2-warning { margin-top: 5px; padding: 4px 8px; border: 1px solid rgba(251, 113, 133, 0.35); border-radius: 8px; color: #FECDD3; background: rgba(251, 113, 133, 0.08); font-size: 8px; }
+.catalog-v2-error { padding: 6px 10px; border: 1px solid rgba(251, 113, 133, 0.45); border-radius: 9px; color: #FECDD3; background: rgba(251, 113, 133, 0.1); font-size: 8.5px; }
+.catalog-v2-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.catalog-v2-cancel-btn { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; color: #A1A1AA; background: transparent; cursor: pointer; font-size: 9px; }
+.catalog-v2-cancel-btn:hover { color: #FAFAFA; background: rgba(255, 255, 255, 0.06); }
+.catalog-v2-confirm-btn { padding: 6px 14px; font-size: 9px; }
+
+/* OCR verification gate banner (pure pitch-black Obsidian Liquid-Glass). */
+.ocr-gate-banner { align-items: center; justify-content: space-between; gap: 14px; }
+.ocr-gate-copy { flex: 1; min-width: 0; }
+.ocr-open-workbench-btn { flex: 0 0 auto; white-space: nowrap; }
 .project-menu-trigger:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: 1px; opacity: 1; }
 .project-menu-popover { position: fixed; z-index: 9999; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; background: linear-gradient(165deg, rgba(18, 18, 18, 0.94), rgba(8, 8, 8, 0.97)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 18px 42px rgba(0, 0, 0, 0.72); backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%); }
 .project-menu-item { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 10px 12px; border: 1px solid transparent; border-radius: 11px; color: rgba(255, 255, 255, 0.76); background: transparent; cursor: pointer; font-size: 11px; font-weight: 500; letter-spacing: -0.01em; text-align: left; transition: color var(--dur-fast) var(--ease-liquid); }

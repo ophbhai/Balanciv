@@ -22,6 +22,14 @@ export interface RunMetadata {
   document_mode?: "TRIAL_BALANCE" | "PUBLISHED_STATEMENT";
   detected_scale?: string;
   detected_scale_label?: string;
+  ocr_job_id?: string;
+  ocr_state?: string;
+  ocr_v0_count?: number;
+  ocr_v3_count?: number;
+  ocr_open_flag_count?: number;
+  ocr_export_blocked?: boolean;
+  ocr_rounds_executed?: number;
+  ocr_workbench_url?: string;
   created_at: string;
 }
 
@@ -179,7 +187,7 @@ export class ApiError extends Error {
 }
 
 const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim() ?? "";
-const API_BASE_URL = configuredBaseUrl.replace(/\/$/, "");
+export const API_BASE_URL = configuredBaseUrl.replace(/\/$/, "");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -540,4 +548,155 @@ export async function exportRunBundle(runId: string, payload: ExportBundleReques
   );
   if (!response.ok) throw await readFailure(response);
   return response.blob();
+}
+
+export interface CatalogV2Item {
+  code: string;
+  label: string;
+  version: string;
+  status: string;
+  statement: "BS" | "PL" | "CF";
+  section: string;
+  family: string;
+  parent: string;
+  level: number;
+  normal_balance: "debit" | "credit";
+  selectable: boolean;
+  derived: boolean;
+  report_line_id: string;
+  report_order: number;
+  schedule_iii: { div1: string; div2: string; div3: string };
+  tally_groups: string[];
+  xbrl_concept: string;
+  xbrl_fallback: string;
+  taxonomy_version: string;
+  cashflow_bucket: string;
+  cashflow_direction: string;
+  financial: boolean;
+  industry: string[];
+  aliases: string[];
+  description: string;
+  calculation: string;
+  popular: boolean;
+  report_preview: string;
+  industry_pack_enabled?: boolean;
+}
+
+export interface CatalogV2Section {
+  id: string;
+  label: string;
+  items: CatalogV2Item[];
+}
+
+export interface CatalogV2Family {
+  id: string;
+  label: string;
+  statement: "BS" | "PL" | "CF";
+  count: number;
+  sections: CatalogV2Section[];
+}
+
+export interface CatalogV2Response {
+  version: string;
+  count: number;
+  selectable_count: number;
+  derived_count: number;
+  total_count: number;
+  enabled_industries: string[];
+  families: CatalogV2Family[];
+  derived_lines: CatalogV2Item[];
+}
+
+export interface GuardResultV2 {
+  control_id: string;
+  rule: string;
+  status: "PASS" | "WARNING" | "FAIL" | "NOT_APPLICABLE";
+  message: string;
+  blocking: boolean;
+}
+
+export interface ResolveCandidateV2 {
+  code: string;
+  label: string;
+  score: string;
+  reason: string;
+  report_preview: string;
+  normal_balance: "debit" | "credit";
+  industry: string[];
+  industry_pack_enabled: boolean;
+  sign_flag: boolean;
+}
+
+export interface ResolveMappingV2Response {
+  version: string;
+  normalised: string;
+  auto_accept_code: string | null;
+  candidates: ResolveCandidateV2[];
+}
+
+export interface ConfirmMappingV2Response {
+  saved: boolean;
+  version: string;
+  ledger_id: string;
+  period_id: string;
+  code: string;
+  label: string;
+  old_code: string | null;
+  legacy_alias_resolved_from: string | null;
+  report_preview: string;
+  warnings: GuardResultV2[];
+  guards: GuardResultV2[];
+}
+
+export async function fetchCatalogV2(params?: {
+  industry?: string[];
+  selectable?: boolean;
+  search?: string;
+}): Promise<CatalogV2Response> {
+  const qs = new URLSearchParams();
+  if (params?.industry && params.industry.length > 0) {
+    qs.set("industry", params.industry.join(","));
+  }
+  if (params?.selectable !== undefined) {
+    qs.set("selectable", String(params.selectable));
+  }
+  if (params?.search && params.search.trim()) {
+    qs.set("search", params.search.trim());
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const response = await fetch(`${API_BASE_URL}/api/catalog/v2${suffix}`);
+  if (!response.ok) throw await readFailure(response);
+  return (await response.json()) as CatalogV2Response;
+}
+
+export async function resolveMappingV2(payload: {
+  ledger: string;
+  group?: string;
+  amount?: string;
+  industry?: string[];
+}): Promise<ResolveMappingV2Response> {
+  const response = await fetch(`${API_BASE_URL}/api/mappings/resolve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await readFailure(response);
+  return (await response.json()) as ResolveMappingV2Response;
+}
+
+export async function confirmMappingV2(payload: {
+  ledger_id: string;
+  code: string;
+  period_id?: string;
+  entity_id?: string;
+  enabled_industries?: string[];
+  reason?: string;
+}): Promise<ConfirmMappingV2Response> {
+  const response = await fetch(`${API_BASE_URL}/api/mappings/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await readFailure(response);
+  return (await response.json()) as ConfirmMappingV2Response;
 }

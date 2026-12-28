@@ -24,6 +24,15 @@ from starlette.requests import Request as StarletteRequest
 from starlette.status import HTTP_400_BAD_REQUEST, HTTP_404_NOT_FOUND
 
 from balanciv.api.serialization import to_json_value
+from balanciv.catalog_v2 import (
+    CATALOG_BY_CODE,
+    CATALOG_VERSION,
+    build_catalog_response,
+    evaluate_c1_to_c12,
+    format_report_preview,
+    resolve_legacy_alias,
+    resolve_v2,
+)
 from balanciv.compiler import DashPolicy, SemanticCompiler
 from balanciv.db import Database
 from balanciv.db.database import ProjectRecord, RunRecord
@@ -66,6 +75,11 @@ from balanciv.exports import (
     build_powerbi_zip_bytes,
 )
 from balanciv.extractors import extract_document
+from balanciv.extractors.ocr_bridge import (
+    compute_live_ocr_verification,
+    ocr_result_to_ledger_rows,
+    run_ocr_with_two_round_o7,
+)
 from balanciv.governor import ResourceGovernor
 from balanciv.grid import normalize_grids
 from balanciv.jobs import JobNotFoundError, JobRunner
@@ -197,6 +211,29 @@ class PipelineResult:
     detected_scale: str = "UNITS"
     status: str = "COMPLETED"
     ingestion_error_count: int = 0
+    ocr_verification: dict[str, Any] | None = None
+
+
+def _is_scanned_pdf(raw_bytes: bytes) -> bool:
+    """Return True when a PDF has < 20 non-whitespace chars and no non-empty native table."""
+    import pdfplumber
+
+    try:
+        with pdfplumber.open(BytesIO(raw_bytes)) as pdf:
+            if not pdf.pages:
+                return False
+            total_nws = 0
+            for page in pdf.pages:
+                txt = page.extract_text() or ""
+                total_nws += len("".join(txt.split()))
+                if total_nws >= 20:
+                    return False
+                for tbl in page.extract_tables() or []:
+                    if tbl and any(any(str(c or "").strip() for c in row) for row in tbl):
+                        return False
+            return True
+    except Exception:
+        return False
 
 
 def _canonical_aliases() -> dict[str, str]:
@@ -349,9 +386,29 @@ def _process_run(
     overrides: dict[str, str],
     allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
     source_files: list[MergedSourceFile] | None = None,
+    ocr_client: LocalOcrClient | None = None,
 ) -> PipelineResult:
     """Run ingestion, mapping, statements, checks, and ratios through the engine."""
+    ocr_verification: dict[str, Any] | None = None
+    ocr_extra_exceptions: list[AuditException] = []
     if source_files is not None:
+        # Route any scanned PDF members through balanciv_ocr (LocalOcrClient) — never legacy OCR.
+        if ocr_client is not None:
+            for sf in source_files:
+                if Path(sf.filename).suffix.casefold() == ".pdf" and _is_scanned_pdf(sf.content):
+                    digest = sha256_bytes(sf.content)
+                    ocr_res, ocr_meta, _rounds = run_ocr_with_two_round_o7(
+                        ocr_client,
+                        filename=sf.filename,
+                        data=sf.content,
+                        blob_sha256=digest,
+                    )
+                    if not ocr_res.tables:
+                        raise ValueError(
+                            "OCR_NO_FINANCIAL_TABLES: Local OCR via balanciv_ocr found no "
+                            f"financial tables in scanned PDF {sf.filename!r}."
+                        )
+                    ocr_verification = ocr_meta
         merged = ingest_merged_files(source_files)
         ingested_rows = list(merged.rows)
         ingestion_exceptions = list(merged.exceptions)
@@ -359,15 +416,42 @@ def _process_run(
         document_mode = merged.document_mode
         detected_scale = merged.scale.value
     else:
-        with tempfile.TemporaryDirectory(prefix="balanciv-run-") as temporary_directory:
-            input_path = Path(temporary_directory) / source_filename
-            input_path.write_bytes(raw_input_bytes)
-            ingested = ingest_document(input_path)
-            ingested_rows = list(ingested.rows)
-            ingestion_exceptions = list(ingested.exceptions)
-            source_format = ingested.source_format
-            document_mode = ingested.document_mode
-            detected_scale = ingested.detected_scale.value
+        if (
+            ocr_client is not None
+            and Path(source_filename).suffix.casefold() == ".pdf"
+            and _is_scanned_pdf(raw_input_bytes)
+        ):
+            digest = sha256_bytes(raw_input_bytes)
+            ocr_res, ocr_meta, _rounds = run_ocr_with_two_round_o7(
+                ocr_client,
+                filename=source_filename,
+                data=raw_input_bytes,
+                blob_sha256=digest,
+            )
+            if not ocr_res.tables:
+                raise ValueError(
+                    "OCR_NO_FINANCIAL_TABLES: Local OCR via balanciv_ocr found no "
+                    "financial tables on scanned PDF."
+                )
+            ingested_rows, ocr_extra_exceptions, ocr_scale = ocr_result_to_ledger_rows(
+                ocr_res,
+                source_filename=source_filename,
+            )
+            ingestion_exceptions = list(ocr_extra_exceptions)
+            source_format = "PDF_SCANNED"
+            document_mode = "PUBLISHED_STATEMENT"
+            detected_scale = ocr_scale.value
+            ocr_verification = ocr_meta
+        else:
+            with tempfile.TemporaryDirectory(prefix="balanciv-run-") as temporary_directory:
+                input_path = Path(temporary_directory) / source_filename
+                input_path.write_bytes(raw_input_bytes)
+                ingested = ingest_document(input_path)
+                ingested_rows = list(ingested.rows)
+                ingestion_exceptions = list(ingested.exceptions)
+                source_format = ingested.source_format
+                document_mode = ingested.document_mode
+                detected_scale = ingested.detected_scale.value
 
     original_rows = tuple(ingested_rows)
     if not original_rows:
@@ -598,6 +682,7 @@ def _process_run(
         detected_scale=detected_scale,
         status=run_status,
         ingestion_error_count=len(invalid_value_errors),
+        ocr_verification=ocr_verification,
     )
 
 
@@ -633,6 +718,7 @@ def _result_json(result: PipelineResult, *, framework: AccountingFramework) -> s
         "unmapped_items": list(result.unmapped_items),
         "audit_exceptions": to_json_value(result.audit_exceptions),
         "trial_balance": to_json_value(result.ledger_rows),
+        "ocr_verification": result.ocr_verification,
     }
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
@@ -658,7 +744,7 @@ def _process_run_record(
     )
 
 
-def _public_run(record: RunRecord) -> dict[str, Any]:
+def _public_run(record: RunRecord, *, database: Database | None = None) -> dict[str, Any]:
     snapshot = json.loads(record["result_json"])
     default_format = (
         "MERGED"
@@ -666,7 +752,14 @@ def _public_run(record: RunRecord) -> dict[str, Any]:
         else ("TALLY_XML" if record["file_type"] == "xml" else record["file_type"].upper())
     )
     detected_scale_value = str(snapshot.get("detected_scale", "UNITS"))
-    snapshot["run"] = {
+    ocr_meta: dict[str, Any] | None = snapshot.get("ocr_verification")
+    if isinstance(ocr_meta, dict) and ocr_meta.get("ocr_job_id") and database is not None:
+        live = compute_live_ocr_verification(str(database.path), str(ocr_meta["ocr_job_id"]))
+        if live is not None:
+            merged_ocr = dict(ocr_meta)
+            merged_ocr.update(live)
+            ocr_meta = merged_ocr
+    run_info: dict[str, Any] = {
         "id": record["id"],
         "project_id": record["project_id"],
         "source_filename": record["source_filename"],
@@ -683,6 +776,16 @@ def _public_run(record: RunRecord) -> dict[str, Any]:
         ),
         "created_at": record["created_at"],
     }
+    if isinstance(ocr_meta, dict):
+        run_info["ocr_job_id"] = ocr_meta.get("ocr_job_id")
+        run_info["ocr_state"] = ocr_meta.get("ocr_state")
+        run_info["ocr_v0_count"] = int(ocr_meta.get("v0_count", 0))
+        run_info["ocr_v3_count"] = int(ocr_meta.get("v3_count", 0))
+        run_info["ocr_open_flag_count"] = int(ocr_meta.get("open_flag_count", 0))
+        run_info["ocr_export_blocked"] = bool(ocr_meta.get("export_blocked", False))
+        run_info["ocr_rounds_executed"] = int(ocr_meta.get("rounds_executed", 0))
+        run_info["ocr_workbench_url"] = ocr_meta.get("workbench_url")
+    snapshot["run"] = run_info
     return snapshot
 
 
@@ -791,6 +894,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         database.path,
         database.path.parent / "ocr",
         governor=governor,
+        enable_o3_o7=True,
     )
     app.state.database = database
     app.state.governor = governor
@@ -813,14 +917,17 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     ) -> JSONResponse:
         detail = exception.detail
         code = "http_error"
+        error_body: dict[str, Any]
         if isinstance(detail, dict):
             code = str(detail.get("code", code))
             message = str(detail.get("message", detail))
+            error_body = {**detail, "code": code, "message": message}
         else:
             message = str(detail)
+            error_body = {"code": code, "message": message}
         return JSONResponse(
             status_code=exception.status_code,
-            content={"error": {"code": code, "message": message}},
+            content={"error": error_body},
             headers=exception.headers,
         )
 
@@ -1255,6 +1362,225 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         """Return canonical codes accepted by the mapping override endpoint."""
         return {"canonical_codes": sorted(_SUPPORTED_OVERRIDE_CODES)}
 
+    def _parse_money_input(raw: object) -> Decimal | None:
+        if raw is None or raw == "":
+            return None
+        if isinstance(raw, bool):
+            raise ValueError("Boolean is not allowed for monetary amount.")
+        if isinstance(raw, float):
+            raise ValueError("Float is forbidden for monetary amount; pass string or integer.")
+        try:
+            dec = Decimal(str(raw).strip())
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(f"Invalid Decimal amount: {raw!r}") from exc
+        if not dec.is_finite():
+            raise ValueError("Amount must be finite.")
+        return dec
+
+    @app.get("/api/catalog/v2")
+    def get_catalog_v2(
+        industry: Annotated[str | None, Query()] = None,
+        selectable: Annotated[bool | None, Query()] = None,
+        search: Annotated[str, Query()] = "",
+    ) -> dict[str, Any]:
+        """Serve versioned Canonical Mapping Catalog v2.0 (232 selectable + 20 derived)."""
+        industry_list = [industry] if industry else None
+        return build_catalog_response(
+            industry=industry_list,
+            selectable=selectable,
+            search=search,
+        )
+
+    @app.post("/api/mappings/resolve")
+    async def resolve_mapping_v2_endpoint(request: Request) -> dict[str, Any]:
+        """Deterministically resolve a ledger name to top Catalog v2.0 candidates."""
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, detail="JSON object required.")
+        ledger = str(body.get("ledger", "")).strip()
+        group = str(body.get("group", "") or "").strip()
+        raw_industry = body.get("industry")
+        industries: list[str] | None = None
+        if isinstance(raw_industry, str) and raw_industry.strip():
+            industries = [raw_industry]
+        elif isinstance(raw_industry, list):
+            industries = [str(item) for item in raw_industry if str(item).strip()]
+        raw_limit = body.get("limit", 3)
+        is_valid_limit = isinstance(raw_limit, int) and not isinstance(raw_limit, bool)
+        limit = int(raw_limit) if is_valid_limit else 3
+        try:
+            amount = _parse_money_input(body.get("amount"))
+        except ValueError as exc:
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+        norm_text, candidates, auto_code = resolve_v2(
+            ledger,
+            tally_group=group,
+            amount=amount,
+            enabled_industries=industries,
+            limit=max(1, min(limit, 10)),
+        )
+        return {
+            "version": CATALOG_VERSION,
+            "normalised": norm_text,
+            "auto_accept_code": auto_code,
+            "candidates": [c.to_dict() for c in candidates],
+        }
+
+    @app.post("/api/mappings/confirm", status_code=201)
+    async def confirm_mapping_v2_endpoint(request: Request) -> JSONResponse:
+        """Persist a Catalog v2.0 mapping enforcing C1-C12 controls & DB constraints."""
+        database: Database = request.app.state.database
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, detail="JSON object required.")
+
+        ledger_id = str(body.get("ledger_id", "") or "").strip()
+        raw_code = str(body.get("code", "") or "").strip()
+        period_id = str(body.get("period_id", "default") or "default").strip() or "default"
+        entity_id = str(body.get("entity_id", "default") or "default").strip() or "default"
+        actor = str(body.get("actor", "user") or "user").strip() or "user"
+        reason = str(body.get("reason", "") or "").strip()
+        allow_remap = bool(body.get("allow_remap", True))
+        allow_legacy_alias = bool(body.get("allow_legacy_alias", False))
+        dta_dtl_confirmed = bool(body.get("dta_dtl_offset_confirmed", False))
+
+        raw_ind = body.get("enabled_industries")
+        industries: list[str] | None = None
+        if isinstance(raw_ind, str) and raw_ind.strip():
+            industries = [raw_ind]
+        elif isinstance(raw_ind, list):
+            industries = [str(item) for item in raw_ind if str(item).strip()]
+
+        if not ledger_id:
+            return JSONResponse(
+                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                content=error_payload(
+                    "ERR-012",
+                    message="C1 Completeness: ledger_id cannot be blank or null.",
+                    extra={"control_id": "C1"},
+                ),
+            )
+
+        if not raw_code:
+            return JSONResponse(
+                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                content=error_payload(
+                    "ERR-012",
+                    message="C1 Completeness: canonical code cannot be blank or null.",
+                    extra={"control_id": "C1"},
+                ),
+            )
+
+        try:
+            amount = _parse_money_input(body.get("amount"))
+            raw_conf = body.get("confidence", "1.00")
+            dec_conf = _parse_money_input(raw_conf)
+            if dec_conf is None or dec_conf < Decimal("0") or dec_conf > Decimal("1"):
+                raise ValueError("confidence must be a Decimal between 0 and 1.")
+        except ValueError as exc:
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+        resolved_code = raw_code.upper()
+        legacy_from: str | None = None
+        if resolved_code not in CATALOG_BY_CODE:
+            alias_target, verdict, alias_note = resolve_legacy_alias(resolved_code)
+            if alias_target is not None and allow_legacy_alias and verdict in {"KEEP", "RENAME"}:
+                legacy_from = resolved_code
+                resolved_code = alias_target
+            elif verdict == "RETIRE":
+                return JSONResponse(
+                    status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                    content=error_payload(
+                        "ERR-012",
+                        message=alias_note or f"C2: Retired code {resolved_code} cannot be mapped.",
+                        extra={"control_id": "C2", "verdict": verdict},
+                    ),
+                )
+            elif verdict == "SPLIT":
+                return JSONResponse(
+                    status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                    content=error_payload(
+                        "ERR-012",
+                        message=alias_note or f"Legacy code {resolved_code} was split.",
+                        extra={"control_id": "C1", "verdict": verdict},
+                    ),
+                )
+
+        guards = evaluate_c1_to_c12(
+            code=resolved_code,
+            amount=amount,
+            enabled_industries=industries,
+            dta_dtl_offset_confirmed=dta_dtl_confirmed,
+        )
+        blocking = [g for g in guards if g.blocking]
+        if blocking:
+            first = blocking[0]
+            return JSONResponse(
+                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                content=error_payload(
+                    "ERR-012",
+                    message=f"{first.control_id} {first.rule}: {first.message}",
+                    extra={
+                        "control_id": first.control_id,
+                        "guards": [g.to_dict() for g in guards],
+                    },
+                ),
+            )
+
+        entry = CATALOG_BY_CODE[resolved_code]
+        old_code, dup_blocked = database.confirm_mapping_v2(
+            ledger_id=ledger_id,
+            period_id=period_id,
+            entity_id=entity_id,
+            code=resolved_code,
+            confidence=dec_conf,
+            actor=actor,
+            reason=reason,
+            allow_remap=allow_remap,
+        )
+        if dup_blocked:
+            c10_guards = evaluate_c1_to_c12(
+                code=resolved_code,
+                amount=amount,
+                enabled_industries=industries,
+                duplicate_exists=True,
+                dta_dtl_offset_confirmed=dta_dtl_confirmed,
+            )
+            return JSONResponse(
+                status_code=HTTPStatus.CONFLICT,
+                content=error_payload(
+                    "ERR-012",
+                    message=(
+                        f"C10 Duplicate mapping: ledger {ledger_id!r} already mapped "
+                        f"to {old_code!r} for period {period_id!r}."
+                    ),
+                    extra={
+                        "control_id": "C10",
+                        "existing_code": old_code,
+                        "guards": [g.to_dict() for g in c10_guards],
+                    },
+                ),
+            )
+
+        warnings = [g.to_dict() for g in guards if g.status == "WARNING"]
+        return JSONResponse(
+            status_code=201,
+            content={
+                "saved": True,
+                "version": CATALOG_VERSION,
+                "ledger_id": ledger_id,
+                "period_id": period_id,
+                "code": entry.code,
+                "label": entry.label,
+                "old_code": old_code,
+                "legacy_alias_resolved_from": legacy_from,
+                "report_preview": format_report_preview(entry),
+                "warnings": warnings,
+                "guards": [g.to_dict() for g in guards],
+            },
+        )
+
     @app.post("/api/projects", status_code=201)
     def create_project(payload: ProjectCreate, request: Request) -> dict[str, Any]:
         database: Database = request.app.state.database
@@ -1328,6 +1654,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 source_filename=filename,
                 framework=selected_framework,
                 overrides={},
+                ocr_client=request.app.state.ocr_client,
             )
         except (
             ValueError,
@@ -1347,7 +1674,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raw_input_bytes=raw_input_bytes,
             result_json=snapshot,
         )
-        return _public_run(record)
+        return _public_run(record, database=database)
 
     @app.post("/api/projects/{project_id}/runs/merged", status_code=201)
     async def upload_merged_run(
@@ -1409,6 +1736,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 framework=selected_framework,
                 overrides={},
                 source_files=merged_sources,
+                ocr_client=request.app.state.ocr_client,
             )
         except (
             MergeValidationError,
@@ -1430,7 +1758,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raw_input_bytes=packed_bytes,
             result_json=snapshot,
         )
-        return _public_run(record)
+        return _public_run(record, database=database)
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str, request: Request) -> dict[str, Any]:
@@ -1438,7 +1766,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         record = database.get_run(run_id)
         if record is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
-        return _public_run(record)
+        return _public_run(record, database=database)
 
     @app.patch("/api/runs/{run_id}/mappings")
     def update_mappings(
@@ -1481,7 +1809,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         updated = database.get_run(run_id)
         if updated is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
-        return _public_run(updated)
+        return _public_run(updated, database=database)
 
     @app.patch("/api/runs/{run_id}/framework")
     def update_framework(
@@ -1515,7 +1843,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         updated = database.get_run(run_id)
         if updated is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
-        return _public_run(updated)
+        return _public_run(updated, database=database)
 
     def _ingestion_failure_message(
         snapshot: dict[str, Any] | None,
@@ -1536,7 +1864,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             "(critical amount parse errors or zero non-zero numeric rows)."
         )
 
-    def _ensure_run_exportable(record: RunRecord, result: PipelineResult | None = None) -> None:
+    def _ensure_run_exportable(
+        record: RunRecord,
+        result: PipelineResult | None = None,
+        *,
+        database: Database | None = None,
+    ) -> None:
         if result is not None and result.status == "INGESTION_FAILED":
             raise HTTPException(
                 HTTPStatus.UNPROCESSABLE_ENTITY,
@@ -1545,15 +1878,55 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                     "message": _ingestion_failure_message(None, result),
                 },
             )
-        if result is None:
-            snapshot = json.loads(record["result_json"])
-            if snapshot.get("status") == "INGESTION_FAILED":
+        snapshot = json.loads(record["result_json"])
+        if result is None and snapshot.get("status") == "INGESTION_FAILED":
+            raise HTTPException(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "INGESTION_FAILED",
+                    "message": _ingestion_failure_message(snapshot, None),
+                },
+            )
+
+        # Hard OCR verification gate: block export whenever ANY V0 cell or open ocr_flag exists.
+        ocr_meta: dict[str, Any] | None = (
+            result.ocr_verification
+            if (result is not None and result.ocr_verification is not None)
+            else snapshot.get("ocr_verification")
+        )
+        if isinstance(ocr_meta, dict) and ocr_meta.get("ocr_job_id"):
+            job_id = str(ocr_meta["ocr_job_id"])
+            live = (
+                compute_live_ocr_verification(str(database.path), job_id)
+                if database is not None
+                else None
+            )
+            check_meta = live if live is not None else ocr_meta
+            open_flags = int(check_meta.get("open_flag_count", 0))
+            v0_count = int(check_meta.get("v0_count", 0))
+            if open_flags > 0 or v0_count > 0 or bool(check_meta.get("export_blocked", False)):
+                wb_url = str(check_meta.get("workbench_url") or f"/api/ocr/jobs/{job_id}/workbench")
                 raise HTTPException(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
-                    detail={
-                        "code": "INGESTION_FAILED",
-                        "message": _ingestion_failure_message(snapshot, None),
-                    },
+                    detail=error_payload(
+                        "ERR-012",
+                        message=(
+                            f"UNRESOLVED_AT_APPROVAL: Final export blocked by {open_flags} "
+                            f"open OCR flag(s) and {v0_count} unverified V0 cell(s). "
+                            "Resolve them in OCR Review Workbench first."
+                        ),
+                        next_actions=(
+                            f"Open OCR Review Workbench ({wb_url}) and resolve all flagged cells.",
+                            "Confirm material edits via maker-checker approval.",
+                        ),
+                        extra={
+                            "flag_code": "UNRESOLVED_AT_APPROVAL",
+                            "ocr_job_id": job_id,
+                            "open_flag_count": open_flags,
+                            "v0_count": v0_count,
+                            "workbench_url": wb_url,
+                        },
+                    ),
                 )
 
     @app.get("/api/runs/{run_id}/export/xlsx")
@@ -1562,7 +1935,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         record = database.get_run(run_id)
         if record is None:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
-        _ensure_run_exportable(record)
+        _ensure_run_exportable(record, database=database)
         framework = AccountingFramework(record["framework"])
         allocations = _allocations_from_db(database.get_mapping_allocations(run_id))
         try:
@@ -1571,7 +1944,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 framework=framework,
                 allocations=allocations,
             )
-            _ensure_run_exportable(record, result)
+            _ensure_run_exportable(record, result, database=database)
             with tempfile.TemporaryDirectory(prefix="balanciv-export-") as temporary_directory:
                 output_path = Path(temporary_directory) / "balanciv-report.xlsx"
                 export_xlsx(
@@ -1612,7 +1985,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         record: RunRecord,
         framework: AccountingFramework,
     ) -> ExportContext:
-        _ensure_run_exportable(record)
+        _ensure_run_exportable(record, database=database)
         allocations = _allocations_from_db(database.get_mapping_allocations(record["id"]))
         project = database.get_project(record["project_id"])
         result = _process_run_record(
@@ -1620,7 +1993,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             framework=framework,
             allocations=allocations,
         )
-        _ensure_run_exportable(record, result)
+        _ensure_run_exportable(record, result, database=database)
         try:
             detected_scale = Scale(result.detected_scale)
         except ValueError:

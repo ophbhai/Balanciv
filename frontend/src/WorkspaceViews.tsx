@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type {
   AuditException,
+  CatalogV2Family,
+  CatalogV2Item,
   CheckResult,
   Figure,
   MappingAllocationInput,
@@ -13,12 +15,14 @@ import type {
   Statement,
   StatementLine,
 } from "./api";
+import { confirmMappingV2, fetchCatalogV2 } from "./api";
 import {
   formatMoney,
   formatRatioValue,
   sourceLocation,
   statementLabel,
 } from "./format";
+import { CatalogV2Selector } from "./CatalogV2Selector";
 import { GlassSegmentedControl } from "./GlassSegmentedControl";
 import { MappingMultiSelect } from "./MappingMultiSelect";
 import { LIQUID_SPRING, MICRO_TRANSITION, TAP_SCALE } from "./motion";
@@ -599,7 +603,6 @@ export function ChecksView({
 
 interface MappingViewProps {
   mappings: MappingItem[];
-  canonicalCodes: string[];
   saving: boolean;
   unmappedOnly?: boolean;
   onToggleUnmappedOnly?: (next: boolean) => void;
@@ -628,7 +631,6 @@ function allocationsEqual(a: MappingAllocationInput[], b: MappingAllocationInput
 
 export function MappingView({
   mappings,
-  canonicalCodes,
   saving,
   unmappedOnly: controlledUnmappedOnly,
   onToggleUnmappedOnly,
@@ -637,9 +639,103 @@ export function MappingView({
   const [search, setSearch] = useState("");
   const [internalUnmappedOnly, setInternalUnmappedOnly] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, MappingAllocationInput[]>>({});
+  const [enabledIndustries, setEnabledIndustries] = useState<string[]>([
+    "general",
+    "telecom",
+    "nbfc",
+  ]);
+  const [catalogFamilies, setCatalogFamilies] = useState<CatalogV2Family[]>([]);
+  const [derivedLines, setDerivedLines] = useState<CatalogV2Item[]>([]);
+  const [catalogSelectableCount, setCatalogSelectableCount] = useState<number>(0);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogReloadKey, setCatalogReloadKey] = useState<number>(0);
+  const [showDerivedDrawer, setShowDerivedDrawer] = useState(false);
+  const [splitRows, setSplitRows] = useState<Record<string, boolean>>({});
+  const [v2Feedback, setV2Feedback] = useState<
+    Record<string, { preview: string; warning?: string; error?: string }>
+  >({});
   const isUnmappedControlled =
     controlledUnmappedOnly !== undefined && onToggleUnmappedOnly !== undefined;
   const unmappedOnly = isUnmappedControlled ? controlledUnmappedOnly : internalUnmappedOnly;
+
+  useEffect(() => {
+    let active = true;
+    setCatalogLoading(true);
+    setCatalogError(null);
+    fetchCatalogV2({ industry: ["telecom", "nbfc"] })
+      .then((res) => {
+        if (!active) return;
+        setCatalogFamilies(res.families);
+        setDerivedLines(res.derived_lines);
+        setCatalogSelectableCount(res.selectable_count);
+        setCatalogLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const msg =
+          err instanceof Error ? err.message : "Failed to load Canonical Mapping Catalog v2.0.";
+        setCatalogFamilies([]);
+        setDerivedLines([]);
+        setCatalogSelectableCount(0);
+        setCatalogError(msg);
+        setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalogReloadKey]);
+
+  const selectableV2Codes = useMemo<string[]>(() => {
+    const out: string[] = [];
+    for (const fam of catalogFamilies) {
+      for (const sec of fam.sections) {
+        for (const item of sec.items) {
+          if (item.selectable && !item.derived && item.code.trim().length > 0) {
+            out.push(item.code);
+          }
+        }
+      }
+    }
+    return Array.from(new Set(out)).sort();
+  }, [catalogFamilies]);
+
+  function toggleIndustryPack(pack: "telecom" | "nbfc") {
+    setEnabledIndustries((prev) =>
+      prev.includes(pack) ? prev.filter((item) => item !== pack) : [...prev, pack],
+    );
+  }
+
+  async function handleConfirmV2(mapping: MappingItem, item: CatalogV2Item) {
+    try {
+      const resp = await confirmMappingV2({
+        ledger_id: mapping.source_account_code || mapping.source_account_name,
+        code: item.code,
+        period_id: mapping.period || "default",
+        enabled_industries: enabledIndustries,
+        reason: "Confirmed via Catalog v2.0 UI selector",
+      });
+      const warnText = resp.warnings.map((w) => `${w.control_id}: ${w.message}`).join(" · ");
+      setV2Feedback((prev) => ({
+        ...prev,
+        [mapping.source_account_name]: {
+          preview: resp.report_preview,
+          warning: warnText || undefined,
+        },
+      }));
+      const next: MappingAllocationInput[] = [{ canonical_key: resp.code, percentage: "100" }];
+      setDrafts((current) => ({ ...current, [mapping.source_account_name]: next }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not confirm mapping via Catalog v2.0.";
+      setV2Feedback((prev) => ({
+        ...prev,
+        [mapping.source_account_name]: {
+          preview: "",
+          error: msg,
+        },
+      }));
+    }
+  }
 
   function setUnmappedFilter(next: boolean) {
     if (isUnmappedControlled) {
@@ -722,10 +818,86 @@ export function MappingView({
       <article className="glass-panel mapping-panel">
         <div className="mapping-toolbar">
           <label className="search-control"><span className="search-icon" aria-hidden="true">⌕</span><input aria-label="Search ledger accounts" onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Search accounts or codes" value={search} /></label>
-          <motion.button className={unmappedOnly ? "filter-pill selected" : "filter-pill"} onClick={() => setUnmappedFilter(!unmappedOnly)} type="button" whileTap={TAP_SCALE}>
-            <span className="filter-dot" />Unmapped only <span className="filter-count">{unmappedTotal}</span>
-          </motion.button>
+          <div className="catalog-v2-toolbar-pills">
+            <span className="catalog-v2-badge">
+              {catalogLoading
+                ? "Loading Catalog v2.0…"
+                : catalogError
+                  ? "Catalog v2.0 unavailable"
+                  : `v2.0 · ${catalogSelectableCount} selectable · ${derivedLines.length} derived · 0 blank`}
+            </span>
+            <motion.button
+              className={enabledIndustries.includes("telecom") ? "filter-pill selected" : "filter-pill"}
+              onClick={() => toggleIndustryPack("telecom")}
+              type="button"
+              whileTap={TAP_SCALE}
+            >
+              <span className="filter-dot" />Telecom pack
+            </motion.button>
+            <motion.button
+              className={enabledIndustries.includes("nbfc") ? "filter-pill selected" : "filter-pill"}
+              onClick={() => toggleIndustryPack("nbfc")}
+              type="button"
+              whileTap={TAP_SCALE}
+            >
+              <span className="filter-dot" />NBFC Div III
+            </motion.button>
+            <motion.button
+              className={showDerivedDrawer ? "filter-pill selected" : "filter-pill"}
+              onClick={() => setShowDerivedDrawer((prev) => !prev)}
+              type="button"
+              whileTap={TAP_SCALE}
+            >
+              Derived ({derivedLines.length})
+            </motion.button>
+            <motion.button className={unmappedOnly ? "filter-pill selected" : "filter-pill"} onClick={() => setUnmappedFilter(!unmappedOnly)} type="button" whileTap={TAP_SCALE}>
+              <span className="filter-dot" />Unmapped only <span className="filter-count">{unmappedTotal}</span>
+            </motion.button>
+          </div>
         </div>
+        {catalogError && (
+          <div className="error-banner" role="alert">
+            <span className="error-mark">!</span>
+            <div>
+              <strong>Canonical Mapping Catalog v2.0 could not be loaded</strong>
+              <p>{catalogError}</p>
+            </div>
+            <motion.button
+              className="glass-button"
+              onClick={() => setCatalogReloadKey((prev) => prev + 1)}
+              type="button"
+              whileTap={TAP_SCALE}
+            >
+              Retry
+            </motion.button>
+          </div>
+        )}
+        <AnimatePresence>
+          {showDerivedDrawer && derivedLines.length > 0 && (
+            <motion.div
+              animate={{ opacity: 1, height: "auto" }}
+              className="catalog-v2-derived-panel"
+              exit={{ opacity: 0, height: 0 }}
+              initial={{ opacity: 0, height: 0 }}
+            >
+              <div className="catalog-v2-derived-header">
+                Read-only derived lines — computed by the engine, never selectable (C2)
+              </div>
+              <div className="catalog-v2-derived-grid">
+                {derivedLines.map((d) => (
+                  <div className="catalog-v2-derived-card" key={d.code}>
+                    <div className="catalog-v2-derived-top">
+                      <strong>{d.label}</strong>
+                      <span>{d.statement}</span>
+                    </div>
+                    <small>{d.code}</small>
+                    <p>{d.calculation}</p>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="table-scroll">
           <table className="data-table mapping-table">
             <thead><tr><th scope="col">Source account</th><th scope="col">Source code</th><th scope="col">Period(s)</th><th scope="col">Status</th><th scope="col">Canonical mapping</th><th className="numeric" scope="col">Confidence</th></tr></thead>
@@ -745,16 +917,74 @@ export function MappingView({
                     <td><span className="status-pill not-applicable">{periodBadge}</span></td>
                     <td><span className={`status-pill mapping-${mapping.status.toLowerCase()}`}>{mapping.status}</span></td>
                     <td>
-                      <MappingMultiSelect
-                        ariaLabel={`Canonical mapping for ${mapping.source_account_name}`}
-                        canonicalCodes={canonicalCodes}
-                        disabled={saving}
-                        onApply={(next) => {
-                          setDrafts((current) => ({ ...current, [mapping.source_account_name]: next }));
-                          onSave({ [mapping.source_account_name]: next });
-                        }}
-                        value={currentAllocations}
-                      />
+                      <div className="catalog-v2-cell">
+                        {catalogLoading ? (
+                          <span className="glass-select mapping-select catalog-v2-trigger">
+                            <span className="catalog-v2-placeholder">Loading v2.0 catalog…</span>
+                          </span>
+                        ) : catalogError || catalogFamilies.length === 0 ? (
+                          <span className="catalog-v2-warning-inline">
+                            Catalog v2.0 unavailable — retry above
+                          </span>
+                        ) : !splitRows[mapping.source_account_name] ? (
+                          <CatalogV2Selector
+                            ariaLabel={`Catalog v2 mapping for ${mapping.source_account_name}`}
+                            disabled={saving}
+                            enabledIndustries={enabledIndustries}
+                            families={catalogFamilies}
+                            onConfirm={(item) => {
+                              void handleConfirmV2(mapping, item);
+                            }}
+                            selectedCode={currentAllocations[0]?.canonical_key ?? null}
+                          />
+                        ) : (
+                          <MappingMultiSelect
+                            ariaLabel={`Canonical mapping for ${mapping.source_account_name}`}
+                            canonicalCodes={selectableV2Codes}
+                            disabled={saving}
+                            onApply={(next) => {
+                              setDrafts((current) => ({
+                                ...current,
+                                [mapping.source_account_name]: next,
+                              }));
+                              onSave({ [mapping.source_account_name]: next });
+                            }}
+                            value={currentAllocations}
+                          />
+                        )}
+                        <button
+                          className="catalog-v2-split-toggle"
+                          disabled={catalogLoading || catalogFamilies.length === 0}
+                          onClick={() =>
+                            setSplitRows((prev) => ({
+                              ...prev,
+                              [mapping.source_account_name]: !prev[mapping.source_account_name],
+                            }))
+                          }
+                          type="button"
+                        >
+                          {splitRows[mapping.source_account_name] ? "Tree v2" : "Split %"}
+                        </button>
+                      </div>
+                      {v2Feedback[mapping.source_account_name] && (
+                        <div className="catalog-v2-saved-note">
+                          {v2Feedback[mapping.source_account_name]?.error ? (
+                            <span className="catalog-v2-warning-inline">
+                              Error: {v2Feedback[mapping.source_account_name]?.error}
+                            </span>
+                          ) : (
+                            <>
+                              Saved: {v2Feedback[mapping.source_account_name]?.preview}
+                              {v2Feedback[mapping.source_account_name]?.warning && (
+                                <span className="catalog-v2-warning-inline">
+                                  {" "}
+                                  · {v2Feedback[mapping.source_account_name]?.warning}
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="numeric tabular-nums">{mapping.confidence}</td>
                   </tr>

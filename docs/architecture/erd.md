@@ -39,6 +39,38 @@ erDiagram
         TEXT findings_json
         TEXT created_at
     }
+    canonical_code {
+        TEXT code PK
+        TEXT label
+        TEXT version
+        TEXT status
+        TEXT statement
+        TEXT section
+        TEXT family
+        TEXT parent
+        INTEGER level
+        TEXT normal_balance
+        INTEGER selectable
+        INTEGER derived
+        TEXT report_line_id
+        INTEGER report_order
+        TEXT schedule_iii_json
+        TEXT tally_groups_json
+        TEXT xbrl_concept
+        TEXT xbrl_fallback
+        TEXT taxonomy_version
+        TEXT period_type
+        INTEGER sign_multiplier
+        TEXT cashflow_bucket
+        TEXT cashflow_direction
+        INTEGER financial
+        TEXT industry_json
+        TEXT aliases_json
+        TEXT keywords_json
+        TEXT description
+        TEXT calculation
+        INTEGER popular
+    }
     canonical_node {
         TEXT node_key PK
         TEXT taxonomy_path
@@ -103,6 +135,18 @@ erDiagram
         TEXT approved_by
         TEXT created_at
     }
+    ledger_mapping_v2 {
+        INTEGER id PK
+        TEXT ledger_id
+        TEXT period_id
+        TEXT entity_id
+        TEXT code
+        TEXT confidence
+        INTEGER confidence_bp
+        TEXT reason
+        TEXT updated_by
+        TEXT updated_at
+    }
     manual_entry {
         TEXT id PK
         TEXT flag_id
@@ -123,6 +167,17 @@ erDiagram
         TEXT source_account_name PK
         TEXT allocations_json
         TEXT updated_at
+    }
+    mapping_audit_log_v2 {
+        INTEGER id PK
+        TEXT ledger_id
+        TEXT period_id
+        TEXT entity_id
+        TEXT old_code
+        TEXT new_code
+        TEXT actor
+        TEXT reason
+        TEXT ts_utc
     }
     mapping_overrides {
         TEXT run_id PK
