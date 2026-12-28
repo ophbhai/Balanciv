@@ -40,6 +40,7 @@ from balanciv.engine.export import export_xlsx
 from balanciv.engine.ingest import (
     SUPPORTED_EXTENSIONS,
     UNSUPPORTED_EXT_MSG,
+    IngestResult,
     MergedSourceFile,
     MergeValidationError,
     ingest_document,
@@ -387,29 +388,70 @@ def _process_run(
     allocations: dict[str, tuple[MappingAllocation, ...]] | None = None,
     source_files: list[MergedSourceFile] | None = None,
     ocr_client: LocalOcrClient | None = None,
+    existing_ocr_job_id: str | None = None,
 ) -> PipelineResult:
     """Run ingestion, mapping, statements, checks, and ratios through the engine."""
     ocr_verification: dict[str, Any] | None = None
     ocr_extra_exceptions: list[AuditException] = []
     if source_files is not None:
         # Route any scanned PDF members through balanciv_ocr (LocalOcrClient) — never legacy OCR.
+        preparsed_ocr: dict[int, IngestResult] = {}
         if ocr_client is not None:
-            for sf in source_files:
+            ocr_job_ids: list[str] = []
+            for index, sf in enumerate(source_files):
                 if Path(sf.filename).suffix.casefold() == ".pdf" and _is_scanned_pdf(sf.content):
                     digest = sha256_bytes(sf.content)
+                    reuse_id = existing_ocr_job_id if not ocr_job_ids else None
                     ocr_res, ocr_meta, _rounds = run_ocr_with_two_round_o7(
                         ocr_client,
                         filename=sf.filename,
                         data=sf.content,
                         blob_sha256=digest,
+                        existing_job_id=reuse_id,
                     )
                     if not ocr_res.tables:
                         raise ValueError(
                             "OCR_NO_FINANCIAL_TABLES: Local OCR via balanciv_ocr found no "
                             f"financial tables in scanned PDF {sf.filename!r}."
                         )
-                    ocr_verification = ocr_meta
-        merged = ingest_merged_files(source_files)
+                    ocr_rows, ocr_excs, ocr_scale = ocr_result_to_ledger_rows(
+                        ocr_res,
+                        source_filename=sf.filename,
+                    )
+                    preparsed_ocr[index] = IngestResult(
+                        rows=tuple(ocr_rows),
+                        exceptions=tuple(ocr_excs),
+                        source_format="PDF (OCR)",
+                        document_mode="PUBLISHED_STATEMENT",
+                        detected_scale=ocr_scale,
+                    )
+                    ocr_job_ids.append(str(ocr_meta["ocr_job_id"]))
+                    if ocr_verification is None:
+                        ocr_verification = dict(ocr_meta)
+                    else:
+                        prev_blocked = bool(ocr_verification.get("export_blocked", False))
+                        new_blocked = bool(ocr_meta.get("export_blocked", False))
+                        for key in (
+                            "v0_count",
+                            "v1_count",
+                            "v2_count",
+                            "v3_count",
+                            "m_count",
+                            "open_flag_count",
+                            "rounds_executed",
+                        ):
+                            ocr_verification[key] = int(ocr_verification.get(key, 0)) + int(
+                                ocr_meta.get(key, 0)
+                            )
+                        ocr_verification["export_blocked"] = prev_blocked or new_blocked
+                        if not prev_blocked and new_blocked:
+                            ocr_verification["ocr_job_id"] = ocr_meta["ocr_job_id"]
+                            ocr_verification["workbench_url"] = ocr_meta["workbench_url"]
+                            ocr_verification["ocr_state"] = ocr_meta["ocr_state"]
+        merged = ingest_merged_files(
+            source_files,
+            preparsed_results=preparsed_ocr or None,
+        )
         ingested_rows = list(merged.rows)
         ingestion_exceptions = list(merged.exceptions)
         source_format = "MERGED"
@@ -427,6 +469,7 @@ def _process_run(
                 filename=source_filename,
                 data=raw_input_bytes,
                 blob_sha256=digest,
+                existing_job_id=existing_ocr_job_id,
             )
             if not ocr_res.tables:
                 raise ValueError(
@@ -728,12 +771,21 @@ def _process_run_record(
     *,
     framework: AccountingFramework,
     allocations: dict[str, tuple[MappingAllocation, ...]],
+    ocr_client: LocalOcrClient | None = None,
 ) -> PipelineResult:
     source_files = (
         _unpack_merged_archive(record["raw_input_bytes"])
         if record["file_type"] == "merged"
         else None
     )
+    existing_ocr_job_id: str | None = None
+    try:
+        snapshot = json.loads(record["result_json"])
+        ocr_meta = snapshot.get("ocr_verification")
+        if isinstance(ocr_meta, dict) and ocr_meta.get("ocr_job_id"):
+            existing_ocr_job_id = str(ocr_meta["ocr_job_id"])
+    except (ValueError, TypeError):
+        existing_ocr_job_id = None
     return _process_run(
         record["raw_input_bytes"],
         source_filename=record["source_filename"],
@@ -741,6 +793,8 @@ def _process_run_record(
         overrides={},
         allocations=allocations,
         source_files=source_files,
+        ocr_client=ocr_client,
+        existing_ocr_job_id=existing_ocr_job_id,
     )
 
 
@@ -1786,6 +1840,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 record,
                 framework=framework,
                 allocations=allocations,
+                ocr_client=request.app.state.ocr_client,
             )
         except (
             ValueError,
@@ -1825,6 +1880,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 record,
                 framework=payload.framework,
                 allocations=allocations,
+                ocr_client=request.app.state.ocr_client,
             )
         except (
             ValueError,
@@ -1943,6 +1999,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 record,
                 framework=framework,
                 allocations=allocations,
+                ocr_client=request.app.state.ocr_client,
             )
             _ensure_run_exportable(record, result, database=database)
             with tempfile.TemporaryDirectory(prefix="balanciv-export-") as temporary_directory:
@@ -1984,6 +2041,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         database: Database,
         record: RunRecord,
         framework: AccountingFramework,
+        *,
+        ocr_client: LocalOcrClient | None = None,
     ) -> ExportContext:
         _ensure_run_exportable(record, database=database)
         allocations = _allocations_from_db(database.get_mapping_allocations(record["id"]))
@@ -1992,6 +2051,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             record,
             framework=framework,
             allocations=allocations,
+            ocr_client=ocr_client,
         )
         _ensure_run_exportable(record, result, database=database)
         try:
@@ -2023,7 +2083,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
         framework = config.resolved_framework()
         try:
-            context = _build_export_context(database, record, framework)
+            context = _build_export_context(
+                database,
+                record,
+                framework,
+                ocr_client=request.app.state.ocr_client,
+            )
             workbook_bytes = build_custom_excel_bytes(context, config)
         except HTTPException:
             raise
@@ -2058,7 +2123,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(HTTP_404_NOT_FOUND, detail=f"Run {run_id!r} was not found.")
         framework = config.resolved_framework()
         try:
-            context = _build_export_context(database, record, framework)
+            context = _build_export_context(
+                database,
+                record,
+                framework,
+                ocr_client=request.app.state.ocr_client,
+            )
             zip_bytes = build_powerbi_zip_bytes(context, config)
         except HTTPException:
             raise
@@ -2110,7 +2180,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 include_report if query_has_report else config.powerbi_options.include_report
             )
         try:
-            context = _build_export_context(database, record, resolved_framework)
+            context = _build_export_context(
+                database,
+                record,
+                resolved_framework,
+                ocr_client=request.app.state.ocr_client,
+            )
             if config is None:
                 periods = sorted({stmt.period for stmt in context.statements})
                 effective_config = ExportConfig(
@@ -2174,11 +2249,17 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             pbi_cfg = pbi_cfg.model_copy(update={"framework": payload.framework})
         try:
             excel_context = _build_export_context(
-                database, record, excel_cfg.resolved_framework()
+                database,
+                record,
+                excel_cfg.resolved_framework(),
+                ocr_client=request.app.state.ocr_client,
             )
             excel_bytes = build_custom_excel_bytes(excel_context, excel_cfg)
             pbi_context = _build_export_context(
-                database, record, pbi_cfg.resolved_framework()
+                database,
+                record,
+                pbi_cfg.resolved_framework(),
+                ocr_client=request.app.state.ocr_client,
             )
             pbi_zip_bytes = build_powerbi_zip_bytes(pbi_context, pbi_cfg)
         except HTTPException:

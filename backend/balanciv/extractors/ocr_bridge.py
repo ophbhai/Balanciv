@@ -137,26 +137,43 @@ def run_ocr_with_two_round_o7(
     blob_sha256: str,
     page_numbers: tuple[int, ...] = (),
     max_rounds: int = 2,
+    existing_job_id: str | None = None,
 ) -> tuple[OcrResult, dict[str, Any], int]:
-    """Submit scanned PDF through ``S-OCR`` and execute bounded 2-round ``O7`` resolution."""
-    req = OcrRequest(
-        document_id=f"upload_{blob_sha256[:16]}",
-        filename=filename,
-        blob_sha256=blob_sha256,
-        page_numbers=page_numbers,
-    )
-    status = ocr_client.submit(req, data)
-    job_id = status.job_id
-    initial_result = ocr_client.result(job_id)
+    """Submit scanned PDF through ``S-OCR`` (or reuse an existing job) and run 2-round ``O7``."""
+    reused_existing = False
+    job_id = ""
+    initial_result: OcrResult | None = None
+    job_state = ""
 
-    if status.state == "PAUSED_LOW_MEMORY" or not initial_result.tables:
+    if existing_job_id:
+        try:
+            initial_result = ocr_client.result(existing_job_id)
+            job_id = existing_job_id
+            job_state = initial_result.state
+            reused_existing = True
+        except LookupError:
+            initial_result = None
+
+    if initial_result is None:
+        req = OcrRequest(
+            document_id=f"upload_{blob_sha256[:16]}",
+            filename=filename,
+            blob_sha256=blob_sha256,
+            page_numbers=page_numbers,
+        )
+        status = ocr_client.submit(req, data)
+        job_id = status.job_id
+        job_state = status.state
+        initial_result = ocr_client.result(job_id)
+
+    if job_state == "PAUSED_LOW_MEMORY" or not initial_result.tables:
         open_flags = sum(1 for f in initial_result.flags if f.state == "OPEN")
         v0_count = initial_result.report.v0_count
         return (
             initial_result,
             {
                 "ocr_job_id": job_id,
-                "ocr_state": status.state,
+                "ocr_state": job_state,
                 "v0_count": v0_count,
                 "v1_count": initial_result.report.v1_count,
                 "v2_count": initial_result.report.v2_count,
@@ -164,6 +181,27 @@ def run_ocr_with_two_round_o7(
                 "m_count": initial_result.report.m_count,
                 "open_flag_count": open_flags,
                 "export_blocked": True,
+                "rounds_executed": 0,
+                "workbench_url": f"/api/ocr/jobs/{job_id}/workbench",
+            },
+            0,
+        )
+
+    existing_open_flags = sum(1 for f in initial_result.flags if f.state == "OPEN")
+    existing_v0 = initial_result.report.v0_count
+    if reused_existing and existing_open_flags == 0 and existing_v0 == 0:
+        return (
+            initial_result,
+            {
+                "ocr_job_id": job_id,
+                "ocr_state": initial_result.state,
+                "v0_count": 0,
+                "v1_count": initial_result.report.v1_count,
+                "v2_count": initial_result.report.v2_count,
+                "v3_count": initial_result.report.v3_count,
+                "m_count": initial_result.report.m_count,
+                "open_flag_count": 0,
+                "export_blocked": False,
                 "rounds_executed": 0,
                 "workbench_url": f"/api/ocr/jobs/{job_id}/workbench",
             },

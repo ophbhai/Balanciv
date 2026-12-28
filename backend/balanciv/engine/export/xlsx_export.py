@@ -661,13 +661,17 @@ def _write_summary(
         col = get_column_letter(periods.index(period) + 3)
         pnl = _quoted_sheet("P&L")
         bs = _quoted_sheet("Balance Sheet")
-        for column, ref in (
-            (2, f"{pnl}!${col}${pnl_rows['REVENUE']}"),
-            (3, f"{pnl}!${col}${pnl_rows['NET_PROFIT']}"),
-            (4, f"{bs}!${col}${bs_rows['TOTAL_ASSETS']}"),
+        for column, sheet_name, row_map, line_code in (
+            (2, pnl, pnl_rows, "REVENUE"),
+            (3, pnl, pnl_rows, "NET_PROFIT"),
+            (4, bs, bs_rows, "TOTAL_ASSETS"),
         ):
-            cell = sheet.cell(row_number, column, f"={ref}")
-            cell.number_format = _MONEY_FORMAT
+            target_row = row_map.get(line_code)
+            if target_row is None:
+                sheet.cell(row_number, column, None)
+            else:
+                cell = sheet.cell(row_number, column, f"={sheet_name}!${col}${target_row}")
+                cell.number_format = _MONEY_FORMAT
         sheet.cell(row_number, 5, "Live links to statement sheets")
 
     check_header_row = 7 + len(periods)

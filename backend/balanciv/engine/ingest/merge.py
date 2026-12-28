@@ -10,7 +10,7 @@ Rules enforced:
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -119,7 +119,11 @@ def _row_currencies_and_scales(
     return currencies, scales
 
 
-def ingest_merged_files(files: Sequence[MergedSourceFile]) -> MergedIngestResult:
+def ingest_merged_files(
+    files: Sequence[MergedSourceFile],
+    *,
+    preparsed_results: Mapping[int, IngestResult] | None = None,
+) -> MergedIngestResult:
     """Ingest, strictly validate, and deterministically merge 2+ trial balance files.
 
     Raises:
@@ -142,9 +146,12 @@ def ingest_merged_files(files: Sequence[MergedSourceFile]) -> MergedIngestResult
         temp_root = Path(temporary_directory)
         for index, source in enumerate(files):
             cleaned_name = source.filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
-            ingested = _ingest_single_source(
-                source, temp_root=temp_root, index=index
-            )
+            if preparsed_results is not None and index in preparsed_results:
+                ingested = preparsed_results[index]
+            else:
+                ingested = _ingest_single_source(
+                    source, temp_root=temp_root, index=index
+                )
             rows = list(ingested.rows)
             exceptions = list(ingested.exceptions)
             document_modes.append(ingested.document_mode)
